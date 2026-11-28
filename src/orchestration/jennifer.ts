@@ -84,16 +84,23 @@ function buildFallbackDirectives(
   const isSwedish = detectedLanguage === 'sv';
 
   const hasBudgetOrPricing = /(pricing|roi|price|budget|\d+\s*(?:kr|sek))/i.test(lower);
-  const hasAwardsOrSample = /(award|visit sweden|utmärkelse|sample)/i.test(lower);
+  const pressWords = businessProfile.verifiedPress
+    .map((p) => p.split(/\s+/)[0]?.toLowerCase())
+    .filter((w) => w && w.length >= 4);
+  const hasAwardsOrSample =
+    /(award|utmärkelse|sample|press)/i.test(lower) ||
+    pressWords.some((w) => lower.includes(w));
   const hasEmail = /\b(email|e-?mail|mejl|epost|nyhetsbrev|our list|guest list)\b/i.test(lower);
   const hasShorten = /(shorter|kortare|less poetic|mindre poetisk|tighten|simplify)/i.test(lower);
   const hasWeeklyOrPlan =
     /(what would you actually do|this week|half days?|fte|calendar|content plan|veckoplan|innehållskalender)/i.test(
       lower
     );
-  const hasCampaign = /(campaign|kampanj|instagram|facebook|bastu|isbad|sauna|ice bath|winter|vinter)/i.test(
-    lower
-  );
+  const seasonKws = (businessProfile.seasonKeywords ?? ['winter', 'vinter', 'sauna', 'bastu'])
+    .map((k) => k.toLowerCase());
+  const hasCampaign =
+    /(campaign|kampanj|instagram|facebook)/i.test(lower) ||
+    seasonKws.some((k) => lower.includes(k));
 
   const audienceNote = facts.audience?.join('; ') || 'existing guest & inquiry list';
   const pressNote =
@@ -270,7 +277,7 @@ export async function runJenniferTurn(params: {
   let callCount = 0;
   const trimmedHistory = trimChatHistory(history);
   const expertHistory = trimExpertHistory(history);
-  const deterministicPatch = extractDeterministicFacts(userMessage, referencePhoto);
+  const deterministicPatch = extractDeterministicFacts(userMessage, referencePhoto, resolvedProfile);
   const prePlanFacts = mergeSessionFacts(sessionFacts, deterministicPatch);
   const hasPriorJennifer = history.some((m) => m.role === 'jennifer' && m.status !== 'error');
   const detectedLanguage = detectMessageLanguage(userMessage);

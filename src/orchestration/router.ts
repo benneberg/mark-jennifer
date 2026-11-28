@@ -1,4 +1,5 @@
 import type { BusinessProfile, CampaignIntake } from '../types';
+import { addDaysLocalIso, getLocalIsoDate } from '../utils/dates';
 
 export interface CampaignRouteSuggestion {
   label: string;
@@ -14,44 +15,52 @@ export function detectCampaignIntent(
   if (!text) return null;
 
   const isBookingOrCampaign =
-    /\b(bookings?|bokningar|fill\s+(?:the\s+)?(?:nights|weekends|calendar)|winter\s+is\s+(?:dead|slow|quiet)|need\s+guests|launch\s+(?:a\s+)?campaign|kampanj|off[- ]?season\s+push|summer\s+push)\b/i.test(
+    /\b(bookings?|bokningar|fill\s+(?:the\s+)?(?:nights|weekends|calendar|dates)|(?:season|winter|vinter)\s+is\s+(?:dead|slow|quiet)|need\s+guests|launch\s+(?:a\s+)?campaign|kampanj|off[- ]?season\s+push|summer\s+push)\b/i.test(
       text
     );
 
   if (!isBookingOrCampaign) return null;
 
   const lower = text.toLowerCase();
+  const startDate = getLocalIsoDate();
+  const endDate = addDaysLocalIso(startDate, 42);
+
   const seasonWindow = /(winter|vinter|december|january|february|januari|februari)/i.test(lower)
-    ? 'Winter season (next 4–6 weeks)'
+    ? `Winter season (${startDate} to ${endDate})`
     : /(spring|vår|april|may|maj)/i.test(lower)
-      ? 'Spring shoulder season'
+      ? `Spring shoulder season (${startDate} to ${endDate})`
       : /(summer|sommar|june|july|august|juni|juli|augusti)/i.test(lower)
-        ? 'Summer peak season'
-        : 'Next 4–6 weeks';
+        ? `Summer peak season (${startDate} to ${endDate})`
+        : `Next 6 weeks (${startDate} to ${endDate})`;
 
   const channels: string[] = [];
   if (/\b(email|e-?mail|mejl|list|lista|guests?)\b/i.test(lower)) channels.push('Email');
   if (/instagram/i.test(lower)) channels.push('Instagram');
   if (/facebook/i.test(lower)) channels.push('Facebook');
   if (channels.length === 0) {
-    channels.push('Email', 'Instagram');
+    channels.push(...(businessProfile?.defaultChannels.slice(0, 2) ?? ['Email', 'Instagram']));
   }
 
   const budgetMatch = text.match(/\b(\d[\d\s]{1,8})\s*(?:kr|sek)\b/i);
-  const budgetCeiling = budgetMatch
-    ? `${budgetMatch[1].replace(/\s+/g, '')} SEK`
+  const parsedBudgetSek = budgetMatch ? Number(budgetMatch[1].replace(/\s+/g, '')) : null;
+  const fallbackBudgets = businessProfile?.budgetDefaults ?? [
+    '0 SEK (owned channels only)',
+    '3000 SEK ad test',
+  ];
+  const budgetCeiling = parsedBudgetSek !== null && Number.isFinite(parsedBudgetSek)
+    ? `${parsedBudgetSek} SEK`
     : /(not much money|no budget|zero budget|inte så mycket pengar)/i.test(lower)
-      ? '0 SEK (owned channels first)'
-      : '0–3000 SEK (owned channels first)';
+      ? fallbackBudgets[0]
+      : fallbackBudgets[1] ?? fallbackBudgets[0];
 
-  const hoursPerWeek = /(half days?|halvdagar|limited|busy|inte mycket tid)/i.test(lower)
-    ? '3–5 hrs/week'
-    : '5–8 hrs/week';
+  const isTightCapacity = /(half days?|halvdagar|limited|busy|inte mycket tid)/i.test(lower);
+  const hoursPerWeek = isTightCapacity ? '3–5 hrs/week' : '5–8 hrs/week';
+  const maxPostsPerWeek = isTightCapacity ? 2 : 3;
 
   const defaultOffer =
-    /(sauna|bastu|ice bath|isbad|winter|vinter)/i.test(lower)
-      ? 'Wood-fired sauna, cold lake plunge & private overnight stay'
-      : businessProfile?.offerings.slice(0, 2).join(' + ') || 'Private island overnight stay';
+    businessProfile?.defaultOffer ||
+    businessProfile?.offerings.slice(0, 2).join(' + ') ||
+    'Featured private seasonal stay';
 
   return {
     label: `Build ${seasonWindow.split(' ')[0]} Campaign Package`,
@@ -60,6 +69,15 @@ export function detectCampaignIntent(
     prefill: {
       goal: /(off[- ]?season|dead|slow|quiet)/i.test(lower) ? 'Off-season' : 'Bookings',
       dateWindow: seasonWindow,
+      startDate,
+      endDate,
+      maxPostsPerWeek,
+      budgetSek:
+        parsedBudgetSek !== null && Number.isFinite(parsedBudgetSek)
+          ? parsedBudgetSek
+          : /(not much money|no budget|zero budget|inte så mycket pengar)/i.test(lower)
+            ? 0
+            : null,
       coreOffer: defaultOffer,
       channels,
       budgetCeiling,

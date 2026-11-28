@@ -40,17 +40,41 @@ export function buildActivePackageBlock(pkg?: CampaignPackage | null): string {
   if (!pkg) return '';
   const doneCount = pkg.checklist.filter((t) => t.done).length;
   const deliverableLines = pkg.deliverables
-    .map((d) => `  <deliverable kind="${d.kind}" title="${escapeFactXml(d.title)}">\n${escapeFactXml(d.markdown.slice(0, 1800))}\n  </deliverable>`)
+    .map(
+      (d) =>
+        `  <deliverable kind="${d.kind}" status="${d.status}" step="${d.step ?? 'ready'}" title="${escapeFactXml(
+          d.title
+        )}">\n${escapeFactXml((d.markdown || '[Pending]').slice(0, 1200))}\n  </deliverable>`
+    )
     .join('\n');
+  const spineLines = [
+    pkg.strategy.primaryOffer
+      ? `  <primary_offer>${escapeFactXml(pkg.strategy.primaryOffer)}</primary_offer>`
+      : '',
+    pkg.strategy.primaryCta
+      ? `  <primary_cta>${escapeFactXml(pkg.strategy.primaryCta)}</primary_cta>`
+      : '',
+    pkg.strategy.messagePillars?.length
+      ? `  <message_pillars>${escapeFactXml(pkg.strategy.messagePillars.join(' | '))}</message_pillars>`
+      : '',
+    pkg.strategy.forbiddenClaims?.length
+      ? `  <forbidden_claims>${escapeFactXml(pkg.strategy.forbiddenClaims.join(' | '))}</forbidden_claims>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
   return `<active_campaign_package>
   <name>${escapeFactXml(pkg.name)}</name>
+  <status>${pkg.status}</status>
   <window>${escapeFactXml(pkg.intake.dateWindow)}</window>
   <offer>${escapeFactXml(pkg.intake.coreOffer)}${pkg.intake.priceAnchor ? ` (${escapeFactXml(pkg.intake.priceAnchor)})` : ''}</offer>
   <budget>${escapeFactXml(pkg.intake.budgetCeiling)}</budget>
   <capacity>${escapeFactXml(pkg.intake.hoursPerWeek)} · ${escapeFactXml(pkg.intake.openNightsOrCapacity)}</capacity>
   <checklist_progress>${doneCount}/${pkg.checklist.length} tasks done</checklist_progress>
   <strategy_headline>${escapeFactXml(pkg.strategy.headline)}</strategy_headline>
-${deliverableLines}
+  <strategy_positioning>${escapeFactXml(pkg.strategy.positioning.slice(0, 400))}</strategy_positioning>
+${spineLines ? `${spineLines}\n` : ''}${deliverableLines}
 </active_campaign_package>`;
 }
 
@@ -82,10 +106,18 @@ function getLanguageInstruction(
   }
 }
 
-export function buildGuardrailsBlock(guardrails: Guardrails): string {
+export function buildGuardrailsBlock(
+  guardrails: Guardrails,
+  businessProfile?: BusinessProfile
+): string {
   const ed = guardrails.editable;
+  const honestyText =
+    businessProfile && businessProfile.businessName !== 'Hedetangen'
+      ? `Honesty Rule (highest priority): Never depict, invent, or imply ${businessProfile.businessName}, its ${businessProfile.accommodation}, or unverified buildings, docks, or boats unless a reference photo is supplied. Without a reference, generate only generic atmosphere scenes (water, light, fire, textures, hands, food and drink). Never overpromise weather-dependent phenomena.`
+      : guardrails.honestyRule;
+
   return `<guardrails priority="highest">
-<honesty_rule>${guardrails.honestyRule}</honesty_rule>
+<honesty_rule>${honestyText}</honesty_rule>
 <brand_dna>
 <essence>${ed.essence}</essence>
 <materials>${ed.materials.join('; ')}</materials>
@@ -170,7 +202,7 @@ export function buildJenniferPrompt(ctx: {
   detectedLanguage?: 'sv' | 'en' | 'unknown';
 }): string {
   const bp = resolveBusinessProfile(ctx.businessProfile);
-  const guardrailsBlock = buildGuardrailsBlock(ctx.guardrails);
+  const guardrailsBlock = buildGuardrailsBlock(ctx.guardrails, bp);
   const businessBlock = buildBusinessProfileBlock(bp);
   const packageBlock = buildActivePackageBlock(ctx.activePackage);
   const factsBlock = buildSessionFactsBlock(ctx.sessionFacts, ctx.referencePhoto);
@@ -239,8 +271,8 @@ Rules: Exact <expert> names only; cap at 3 (prefer 1–2); pass prior drafts in 
 </delegation_protocol>
 
 <brand_check>
-- Copy may name confirmed offerings (sauna, ice bath, AuroraHut); visuals must NEVER invent or imply structures unless <confirmed_reference> is in <session_facts> (otherwise atmosphere only: water, fire, steam, light, hands, textures, food/drink).
-- Ban luxury clichés ("paradise", "world-class", "hidden gem", "bucket list", marble, champagne). Keep aurora/snow/ice strictly conditional.
+- Copy may name confirmed offerings from <business_profile> (${escapeFactXml(bp.offerings.slice(0, 3).join(', ') || bp.accommodation)}); visuals must NEVER invent or imply structures unless <confirmed_reference> is in <session_facts> (otherwise atmosphere only: water, fire, steam, light, hands, textures, food/drink).
+- Ban luxury clichés ("paradise", "world-class", "hidden gem", "bucket list", marble, champagne). Keep weather-dependent phenomena strictly conditional.
 </brand_check>
 
 <language_instruction>${langInstr}</language_instruction>
@@ -259,7 +291,7 @@ export function buildExpertPrompt(ctx: {
   referencePhoto?: string;
 }): string {
   const bp = resolveBusinessProfile(ctx.businessProfile);
-  const guardrailsBlock = buildGuardrailsBlock(ctx.guardrails);
+  const guardrailsBlock = buildGuardrailsBlock(ctx.guardrails, bp);
   const businessBlock = buildBusinessProfileBlock(bp);
   const factsBlock = buildSessionFactsBlock(ctx.sessionFacts, ctx.referencePhoto);
   const seasonalBlock = buildSeasonalContextBlock(ctx.settings.machinePrompt);
@@ -295,7 +327,7 @@ export function buildSynthesisPrompt(ctx: {
   detectedLanguage?: 'sv' | 'en' | 'unknown';
 }): string {
   const bp = resolveBusinessProfile(ctx.businessProfile);
-  const guardrailsBlock = buildGuardrailsBlock(ctx.guardrails);
+  const guardrailsBlock = buildGuardrailsBlock(ctx.guardrails, bp);
   const businessBlock = buildBusinessProfileBlock(bp);
   const packageBlock = buildActivePackageBlock(ctx.activePackage);
   const factsBlock = buildSessionFactsBlock(ctx.sessionFacts, ctx.referencePhoto);
@@ -341,7 +373,7 @@ export function buildDirectTeamPrompt(ctx: {
   detectedLanguage?: 'sv' | 'en' | 'unknown';
 }): string {
   const bp = resolveBusinessProfile(ctx.businessProfile);
-  const guardrailsBlock = buildGuardrailsBlock(ctx.guardrails);
+  const guardrailsBlock = buildGuardrailsBlock(ctx.guardrails, bp);
   const businessBlock = buildBusinessProfileBlock(bp);
   const packageBlock = buildActivePackageBlock(ctx.activePackage);
   const factsBlock = buildSessionFactsBlock(ctx.sessionFacts, ctx.referencePhoto);

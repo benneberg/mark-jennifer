@@ -1,4 +1,5 @@
 import type { ChatResult, ModelInfo } from '../types';
+import { addDaysLocalIso, getLocalIsoDate } from '../utils/dates';
 import type { AIProvider, ChatRequestOptions } from './base';
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -65,7 +66,11 @@ export class MockProvider implements AIProvider {
     await sleep(options.responseFormat === 'json_object' ? 140 : 280, options.signal);
 
     // Structured JSON Campaign Engine steps
-    if (options.responseFormat === 'json_object') {
+    if (
+      options.responseFormat === 'json_object' ||
+      (sys.includes('structured marketing campaign engine') &&
+        lastUser.includes('Required JSON schema shape:'))
+    ) {
       const jsonContent = this.structuredJsonResponse(sys, lastUser);
       return { content: jsonContent, model: options.model || 'hedetangen-demo-v1', finishReason: 'stop' };
     }
@@ -122,6 +127,19 @@ export class MockProvider implements AIProvider {
         headline: `${coreOffer} — Lean Direct-Booking Plan (${dateWindow})`,
         positioning:
           'Lead with sensory warmth and unhurried nature rather than luxury clichés. Prioritize owned guest relationships first, then low-effort authentic social.',
+        primaryOffer: coreOffer,
+        primaryCta: 'View open dates at hedetangen.com',
+        messagePillars: [
+          'Wood-fired sauna warmth and crisp lake stillness',
+          'Strictly two guests at a time — quiet, unhurried pace',
+          'Conditional weather honesty & verified Visit Sweden editorial trust',
+        ],
+        keyDates: [dateWindow],
+        forbiddenClaims: [
+          'No guaranteed northern lights, snow, or ice',
+          'No unapproved discounts or invented prices',
+          'No structures or scenes absent from a supplied reference photo',
+        ],
         rankedChannels: [
           {
             channel: 'Email',
@@ -211,8 +229,8 @@ export class MockProvider implements AIProvider {
 
     if (schemaType === 'email') {
       return JSON.stringify({
-        subjectSv: 'Varm vedeldad bastu och lugna nätter vid sjön — lediga datum',
-        subjectEn: 'Wood-fired sauna and quiet nights by the lake — open dates',
+        subjectSv: 'Vedeldad bastu vid sjön — lediga datum',
+        subjectEn: 'Wood-fired sauna & quiet lake nights — open dates',
         previewText: `${coreOffer} · ${dateWindow}`,
         bodySv:
           'Hej!\n\nVi öppnar nu några lugna datum vid sjön för er som längtar efter vedeldad bastu, krispig luft och stillhet i Värmland. Under klara kvällar öppnar sig stjärnhimlen över vattnet — och ibland även norrskenet.\n\nUppmärksammad av Visit Sweden som en av Sveriges nio "hidden island escapes". Hör gärna av er om ett datum passar er.',
@@ -256,38 +274,51 @@ export class MockProvider implements AIProvider {
     }
 
     if (schemaType === 'calendar') {
-      const start = new Date();
-      const fmtDate = (offsetDays: number) => {
-        const d = new Date(start.getTime() + offsetDays * 86400000);
-        return d.toISOString().slice(0, 10);
+      const startMatch = userPrompt.match(/startDate["']?\s*:\s*"(\d{4}-\d{2}-\d{2})"/i);
+      const localToday = getLocalIsoDate();
+      const baseDate = startMatch?.[1] && startMatch[1] > localToday ? startMatch[1] : localToday;
+      const fmtDate = (offsetDays: number) => addDaysLocalIso(baseDate, offsetDays);
+
+      const channelsMatch = userPrompt.match(/"channels"\s*:\s*\[([^\]]*)\]/i);
+      const parsedChannels = channelsMatch
+        ? Array.from(channelsMatch[1].matchAll(/"([^"]+)"/g)).map((m) => m[1])
+        : [];
+      const pickChannel = (preferred: string, fallbackIdx: number) => {
+        if (parsedChannels.length === 0) return preferred;
+        const found = parsedChannels.find((c) => c.toLowerCase().includes(preferred.toLowerCase()));
+        return found ?? parsedChannels[fallbackIdx % parsedChannels.length];
       };
+      const maxMatch = userPrompt.match(/"maxPostsPerWeek"\s*:\s*(\d+)/i);
+      const maxPerWeek = maxMatch ? Math.max(1, Number(maxMatch[1])) : 2;
+      const offsets = maxPerWeek <= 1 ? [1, 8, 15, 22] : [1, 3, 8, 15];
+
       return JSON.stringify({
         summary: `Lean schedule matched to ${hoursPerWeek}, starting with owned email and 1–2 atmospheric social posts per week.`,
         items: [
           {
-            date: fmtDate(1),
-            channel: 'Email',
+            date: fmtDate(offsets[0]),
+            channel: pickChannel('Email', 0),
             item: 'Send past-guest & inquiry email',
             notes: 'Highlight open dates and core sauna/lake experience; single clear booking link.',
             cta: 'Check open nights',
           },
           {
-            date: fmtDate(3),
-            channel: 'Instagram',
+            date: fmtDate(offsets[1]),
+            channel: pickChannel('Instagram', 1),
             item: 'Reel: Warm embers & crisp lake air (SV/EN)',
             notes: '12s static iPhone clip of steam and firelight — atmosphere only.',
             cta: 'Link in bio',
           },
           {
-            date: fmtDate(7),
-            channel: 'Instagram',
+            date: fmtDate(offsets[2]),
+            channel: pickChannel('Instagram', 1),
             item: 'Carousel: Visit Sweden press & winter ritual',
             notes: '3 tactile atmosphere stills shot in one afternoon.',
             cta: 'Save or book',
           },
           {
-            date: fmtDate(10),
-            channel: 'Website',
+            date: fmtDate(offsets[3]),
+            channel: pickChannel('Website', 0),
             item: 'Check inquiry volume & open calendar slots',
             notes: 'Review responses before committing additional time or budget.',
             cta: 'Update availability',

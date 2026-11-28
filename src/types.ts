@@ -195,6 +195,10 @@ export interface BusinessProfile {
   verifiedPress: string[];
   voice: string;
   defaultChannels: string[];
+  defaultOffer?: string;
+  budgetDefaults?: string[];
+  seasonKeywords?: string[];
+  doNotMention?: string[];
   updatedAt: string;
 }
 
@@ -207,8 +211,27 @@ export type CampaignDeliverableKind =
   | 'landing'
   | 'research';
 
+export type StepStatus = 'pending' | 'running' | 'ready' | 'failed';
+export type PackageStatus =
+  | 'generating'
+  | 'ready'
+  | 'partial'
+  | 'failed'
+  | 'draft'
+  | 'delivered';
+
+export type HonestyLintCode =
+  | 'INVENTED_STRUCTURE'
+  | 'WEATHER_GUARANTEE'
+  | 'UNSUPPLIED_PRICE_OR_DISCOUNT'
+  | 'UNVERIFIED_CLAIM'
+  | 'SUPERLATIVE'
+  | 'PERSONAL_DETAIL'
+  | 'UNSUPPLIED_CAPACITY'
+  | 'INVENTED_DEADLINE';
+
 export interface HonestyLintIssue {
-  code: 'INVENTED_STRUCTURE' | 'WEATHER_GUARANTEE' | 'UNSUPPLIED_PRICE_OR_DISCOUNT';
+  code: HonestyLintCode;
   severity: 'error' | 'warning';
   message: string;
   snippet?: string;
@@ -221,6 +244,11 @@ export interface CampaignIntake {
   channels: string[];
   deliverables: CampaignDeliverableKind[];
   dateWindow: string;
+  startDate?: string;
+  endDate?: string;
+  maxPostsPerWeek?: number;
+  budgetSek?: number | null;
+  openNights?: number;
   openNightsOrCapacity: string;
   coreOffer: string;
   priceAnchor?: string;
@@ -247,6 +275,11 @@ export interface CampaignStrategyPhase {
 export interface CampaignStrategy {
   headline: string;
   positioning: string;
+  primaryOffer?: string;
+  primaryCta?: string;
+  messagePillars?: string[];
+  keyDates?: string[];
+  forbiddenClaims?: string[];
   rankedChannels: Array<{
     channel: string;
     priority: number;
@@ -266,6 +299,13 @@ export interface CampaignCalendarItem {
   cta?: string;
 }
 
+export interface CampaignDeliverableRevision {
+  markdown: string;
+  structured: unknown;
+  lintIssues: HonestyLintIssue[];
+  createdAt: string;
+}
+
 export interface CampaignDeliverable {
   id: string;
   kind: CampaignDeliverableKind;
@@ -275,13 +315,31 @@ export interface CampaignDeliverable {
   lintIssues: HonestyLintIssue[];
   repaired: boolean;
   status: 'draft' | 'approved';
+  step?: StepStatus;
+  error?: { code: string; message: string };
+  attempts?: number;
+  overrideReason?: string;
+  history?: CampaignDeliverableRevision[];
   createdAt: string;
+}
+
+export interface CampaignRunStepLog {
+  step: 'strategy' | CampaignDeliverableKind;
+  model: string;
+  attempts: number;
+  firstPassValid: boolean;
+  lintCodes: string[];
+  durationMs: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  status: 'ready' | 'failed';
+  error?: string;
 }
 
 export interface CampaignPackage {
   id: string;
   name: string;
-  status: 'draft' | 'ready' | 'delivered';
+  status: PackageStatus;
   intake: CampaignIntake;
   strategy: CampaignStrategy;
   checklist: CampaignChecklistTask[];
@@ -291,6 +349,7 @@ export interface CampaignPackage {
     errorCount: number;
     warningCount: number;
   };
+  runLog?: CampaignRunStepLog[];
   sourceChatId?: string;
   createdAt: string;
   updatedAt: string;

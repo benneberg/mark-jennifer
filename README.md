@@ -1,6 +1,6 @@
-# Mark & Jennifer — AI Marketing Studio for small and medium sized businesses
+# Hedetangen AI Marketing Studio (Mark & Jennifer)
 
-A client-side, mobile-first AI marketing workspace built for **Hedetangen** — a family-run eco-tourism sanctuary in Värmland, Sweden offering off-grid glamping in a floating AuroraHut on a private island, paired with wood-fired sauna and ice-bath experiences.
+A client-side, mobile-first AI marketing workspace built for **Hedetangen** (with customizable Business Profile for small and medium sized businesses) — a family-run eco-tourism sanctuary in Värmland, Sweden offering off-grid glamping in a floating AuroraHut on a private island, paired with wood-fired sauna and ice-bath experiences.
 
 All persistence, orchestration, and Brand DNA enforcement run directly in your browser with zero backend servers and zero telemetry.
 

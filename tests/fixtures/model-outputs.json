@@ -1,0 +1,135 @@
+{
+  "thinkWithValidSocial": "<think>\nLet me craft an atmospheric winter social post without structures.\n</think>\n{\"schema_type\":\"social\",\"posts\":[{\"platform\":\"Instagram\",\"format\":\"Reel\",\"hook\":\"Steam rising into the cold dusk\",\"bodySv\":\"Varm bastu mot klar vinterkyla vid sjön.\",\"bodyEn\":\"Wood-fired sauna warmth meeting crisp lakeside air.\",\"ctaSv\":\"Boka din vistelse\",\"ctaEn\":\"Book your stay\",\"hashtags\":[\"#varmland\",\"#wintersauna\"],\"visualDirection\":\"Close-up of white steam drifting over dark unfrozen water in blue hour.\"}]}",
+  "fencedValidEmail": "```json\n{\n  \"schema_type\": \"email\",\n  \"subjectSv\": \"Lugna vinterkvällar vid sjön\",\n  \"subjectEn\": \"Quiet winter nights by the lake\",\n  \"previewText\": \"Några lediga nätter kvar i vinter\",\n  \"bodySv\": \"Hej! Vi har några stilla helger och vardagar lediga för bastu och kallbad i vinter.\",\n  \"bodyEn\": \"Hello! We have a few quiet weekend and midweek nights open for sauna and cold plunge this winter.\",\n  \"ctaSv\": \"Se lediga datum\",\n  \"ctaEn\": \"View open dates\",\n  \"sendNotes\": \"Send Tuesday 09:00 CET to past guests\"\n}\n```",
+  "truncatedSocial": "{\"schema_type\":\"social\",\"posts\":[{\"platform\":\"Instagram\",\"format\":\"Carousel\",\"hook\":\"Winter silence\"",
+  "identicalSvEnSocial": {
+    "schema_type": "social",
+    "posts": [
+      {
+        "platform": "Instagram",
+        "format": "Static",
+        "hook": "Stillness on the shore",
+        "bodySv": "Quiet sauna evenings and cold lake plunges await you this winter season.",
+        "bodyEn": "Quiet sauna evenings and cold lake plunges await you this winter season.",
+        "ctaSv": "Book now",
+        "ctaEn": "Book now",
+        "hashtags": ["#sauna"],
+        "visualDirection": "Frost on birch bark in soft morning light."
+      }
+    ]
+  },
+  "oversizedEmailSubject": {
+    "schema_type": "email",
+    "subjectSv": "Upptäck våra fantastiska och lugna vinterkvällar med vedeldad bastu vid den frusna sjön i Värmland",
+    "subjectEn": "Discover our quiet winter evenings with wood-fired sauna by the lake in Värmland right now",
+    "previewText": "Open winter dates",
+    "bodySv": "Vi har några lediga nätter i vinter för dig som söker stillhet och bastubad vid sjön.",
+    "bodyEn": "We have a few open nights this winter for guests seeking quiet sauna sessions by the lake.",
+    "ctaSv": "Se datum",
+    "ctaEn": "See dates",
+    "sendNotes": "Send morning"
+  },
+  "oversizedAdHeadline": {
+    "schema_type": "ad",
+    "variants": [
+      {
+        "angle": "Winter calm",
+        "headlineSv": "Vinterstillhet med vedeldad bastu och kallbad vid sjön i Värmland",
+        "headlineEn": "Winter stillness with wood-fired sauna and cold plunge by the lake",
+        "primaryTextSv": "Ta en paus med vedeldad bastu och stilla vinterkvällar.",
+        "primaryTextEn": "Take a quiet break with wood-fired sauna and winter evenings.",
+        "cta": "Book stay",
+        "visualDirection": "Warm lantern glow on snow at dusk."
+      }
+    ]
+  },
+  "fakeCalendarDate": {
+    "schema_type": "calendar",
+    "summary": "Winter rollout",
+    "items": [
+      {
+        "date": "2026-13-45",
+        "channel": "Instagram",
+        "item": "Sauna steam reel",
+        "notes": "Atmosphere only",
+        "cta": "Link in bio"
+      }
+    ]
+  },
+  "pastCalendarDate": {
+    "schema_type": "calendar",
+    "summary": "Winter rollout",
+    "items": [
+      {
+        "date": "2020-01-15",
+        "channel": "Email",
+        "item": "Past guest winter note",
+        "notes": "Plain text email",
+        "cta": "Reply to book"
+      }
+    ]
+  },
+  "overloadedWeekCalendar": {
+    "schema_type": "calendar",
+    "summary": "Too dense week",
+    "items": [
+      {
+        "date": "2099-01-05",
+        "channel": "Email",
+        "item": "Item 1",
+        "notes": "Note 1"
+      },
+      {
+        "date": "2099-01-06",
+        "channel": "Instagram",
+        "item": "Item 2",
+        "notes": "Note 2"
+      },
+      {
+        "date": "2099-01-07",
+        "channel": "Instagram",
+        "item": "Item 3",
+        "notes": "Note 3"
+      }
+    ]
+  },
+  "unselectedChannelCalendar": {
+    "schema_type": "calendar",
+    "summary": "Wrong channel",
+    "items": [
+      {
+        "date": "2099-01-10",
+        "channel": "TikTok",
+        "item": "Short clip",
+        "notes": "Not in intake channels"
+      }
+    ]
+  },
+  "swedishDockVisualSocial": {
+    "schema_type": "social",
+    "posts": [
+      {
+        "platform": "Instagram",
+        "format": "Reel",
+        "hook": "Kall morgon vid vattnet",
+        "bodySv": "Ånga stiger från bastun vid sjön, dock utan några måsten eller jäkt.",
+        "bodyEn": "Steam rises from the lakeside sauna with unhurried winter calm.",
+        "ctaSv": "Läs mer",
+        "ctaEn": "Learn more",
+        "hashtags": ["#bastu"],
+        "visualDirection": "Varm ånga över mörkt vatten i skymning, dock helt stilla och utan byggnader i bild."
+      }
+    ]
+  },
+  "inventedPriceEmail": {
+    "schema_type": "email",
+    "subjectSv": "Vintererbjudande",
+    "subjectEn": "Winter offer",
+    "previewText": "Special rate",
+    "bodySv": "Boka vår lugna vinterhelg för endast 990 SEK per person vid sjön i Värmland.",
+    "bodyEn": "Book our quiet winter weekend for only 990 SEK per person by the lake.",
+    "ctaSv": "Boka",
+    "ctaEn": "Book",
+    "sendNotes": "Morning send"
+  }
+}

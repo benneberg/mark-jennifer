@@ -1,5 +1,6 @@
-import { REQUEST_TIMEOUT_MS, STREAM_CHUNK_TIMEOUT_MS } from '../constants';
+import { LS_KEYS, REQUEST_TIMEOUT_MS, STREAM_CHUNK_TIMEOUT_MS } from '../constants';
 import type { ChatCompletionMessage, ChatResult, ModelInfo, ProviderId } from '../types';
+import { safeGetItem, safeRemoveItem, safeSetItem } from '../utils/safe-storage';
 import { AIError, mapHttpError } from './errors';
 
 export interface ChatRequestOptions {
@@ -161,6 +162,61 @@ function usesCompletionTokensParam(provider: ProviderId, model: string): boolean
   return /^(?:o1|o3|o4|gpt-5)(?:[-.]|$)/i.test(baseName);
 }
 
+const jsonModeSupportMemory = new Map<string, boolean>();
+const JSON_MODE_CACHE_LIMIT = 200;
+
+function jsonModeCacheKey(provider: ProviderId, model: string): string {
+  return `${provider}:${model}`;
+}
+
+export function getCachedJsonModeSupport(provider: ProviderId, model: string): boolean | undefined {
+  const key = jsonModeCacheKey(provider, model);
+  if (jsonModeSupportMemory.has(key)) {
+    return jsonModeSupportMemory.get(key);
+  }
+  const raw = safeGetItem(LS_KEYS.JSON_MODE_SUPPORT);
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, boolean>;
+    if (parsed && typeof parsed === 'object' && typeof parsed[key] === 'boolean') {
+      jsonModeSupportMemory.set(key, parsed[key]);
+      return parsed[key];
+    }
+  } catch {
+    // Ignore malformed cache
+  }
+  return undefined;
+}
+
+export function setCachedJsonModeSupport(
+  provider: ProviderId,
+  model: string,
+  supported: boolean
+): void {
+  const key = jsonModeCacheKey(provider, model);
+  jsonModeSupportMemory.set(key, supported);
+  try {
+    const raw = safeGetItem(LS_KEYS.JSON_MODE_SUPPORT);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    const next: Record<string, boolean> =
+      parsed && typeof parsed === 'object' ? { ...parsed } : {};
+    next[key] = supported;
+    const entries = Object.entries(next);
+    const bounded =
+      entries.length > JSON_MODE_CACHE_LIMIT
+        ? Object.fromEntries(entries.slice(entries.length - JSON_MODE_CACHE_LIMIT))
+        : next;
+    safeSetItem(LS_KEYS.JSON_MODE_SUPPORT, JSON.stringify(bounded));
+  } catch {
+    // Non-fatal cache write
+  }
+}
+
+export function resetJsonModeCache(): void {
+  jsonModeSupportMemory.clear();
+  safeRemoveItem(LS_KEYS.JSON_MODE_SUPPORT);
+}
+
 export async function runOpenAICompatibleChat(
   provider: ProviderId,
   baseUrl: string,
@@ -170,7 +226,9 @@ export async function runOpenAICompatibleChat(
   const stream = Boolean(options.onToken || options.streamInternal);
   const maxRetries = 3;
   const isReasoning = usesCompletionTokensParam(provider, options.model);
-  let useJsonFormat = options.responseFormat === 'json_object' && !stream;
+  const cachedJsonSupport = getCachedJsonModeSupport(provider, options.model);
+  let useJsonFormat =
+    options.responseFormat === 'json_object' && !stream && cachedJsonSupport !== false;
   let useReasoningHint = provider === 'openrouter' && options.responseFormat === 'json_object' && !stream;
   let effectiveMaxTokens = options.maxTokens;
   let emptyRetries = 0;
@@ -218,17 +276,25 @@ export async function runOpenAICompatibleChat(
       const text = await res.text().catch(() => '');
 
       if (res.status === 400 || res.status === 422) {
-        if (useReasoningHint && /(reasoning|effort|unknown|unrecognized|extra_forbidden|not supported)/i.test(text)) {
-          useReasoningHint = false;
+        if (useJsonFormat && /(response_format|json_object|json mode|structured)/i.test(text)) {
+          useJsonFormat = false;
+          setCachedJsonModeSupport(provider, options.model, false);
           continue;
         }
-        if (useJsonFormat && /(response_format|json_object|json mode|structured|not supported)/i.test(text)) {
-          useJsonFormat = false;
+        if (
+          useReasoningHint &&
+          /(reasoning|effort)/i.test(text) &&
+          /(unknown|unrecognized|extra_forbidden|not supported|invalid)/i.test(text)
+        ) {
+          useReasoningHint = false;
           continue;
         }
         if (useReasoningHint || useJsonFormat) {
           useReasoningHint = false;
-          useJsonFormat = false;
+          if (useJsonFormat) {
+            useJsonFormat = false;
+            setCachedJsonModeSupport(provider, options.model, false);
+          }
           continue;
         }
       }
@@ -295,7 +361,10 @@ export async function runOpenAICompatibleChat(
 
     if (!content.trim() && emptyRetries < 2 && attempt < maxRetries) {
       emptyRetries++;
-      useJsonFormat = false;
+      if (useJsonFormat) {
+        useJsonFormat = false;
+        setCachedJsonModeSupport(provider, options.model, false);
+      }
       if (finishReason === 'length') {
         effectiveMaxTokens = Math.min(
           Math.max((effectiveMaxTokens ?? 2048) * 2, 6144),
@@ -312,6 +381,10 @@ export async function runOpenAICompatibleChat(
       if (recovered) {
         content = recovered;
       }
+    }
+
+    if (content.trim() && useJsonFormat && cachedJsonSupport === undefined) {
+      setCachedJsonModeSupport(provider, options.model, true);
     }
 
     if (options.onToken && content) {

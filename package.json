@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
     "test": "tsx --test \"tests/**/*.test.ts\" \"tests/**/*.test.tsx\"",
+    "eval": "tsx scripts/eval.ts",
     "check": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {

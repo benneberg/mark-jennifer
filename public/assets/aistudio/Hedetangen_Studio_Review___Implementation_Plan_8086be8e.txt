@@ -1,0 +1,200 @@
+# Hedetangen Studio: Review & Implementation Plan
+
+*Based on `mark-jennifer-main_2.zip`, reviewed 28 Nov 2026. I ran `npm run typecheck`, `npm test` and `npm run build` on it: typecheck clean, 43 of 43 tests pass, build succeeds. I did not run it against a live model, so everything about model behaviour below comes from reading the code and from small probes of the lint rules.*
+
+## 1. Where you are now
+
+The refactor moved the app to the right shape. The campaign flow is now owned by code instead of by the model: intake, then a strategy call, then one structured call per deliverable, each with JSON mode, schema validation, a repair retry and an honesty lint. Packages persist in IndexedDB and export as an `.ics` calendar and a ZIP handbook. The business facts moved into `business.json` with an editor, and a router turns "I need more bookings" into a pre-filled builder. CI runs lint, tests and build.
+
+What remains is mostly at the edges of that pipeline: what happens when one step fails, how loosely the inputs are defined, how much the lint actually covers, and how little you can measure. Those are what decide whether results feel reliable.
+
+## 2. Findings, ranked by impact
+
+### P0: a failed step throws away the whole run
+
+- `generateCampaignPackage` runs deliverables in batches of two with `Promise.all`. If one rejects (a 429 that outlasts retries, or a validation failure after the repair loop), the whole function throws.
+- `handleGeneratePackage` in `App.tsx` only calls `savePackage` after generation finishes. A failure on the last deliverable discards the strategy and every earlier deliverable, all paid for in API calls and rate-limit quota.
+- Parallel calls make free-tier 429s more likely. Concurrency is fixed at 2 regardless of model, even though `model-metadata.ts` already knows approximate RPM.
+- Worst case per structured step is 3 attempts, each with up to 3 provider-level rate-limit retries.
+
+### P0: state bugs around regeneration and toggles
+
+- `handleRegenerateDeliverable` builds the updated package from the `pkg` object captured when you clicked. If you tick a checklist item or approve another deliverable while it runs, that change is overwritten.
+- The toggle handlers call `savePackage` inside a `setPackages` updater. Updaters should be pure, and React may call them twice.
+- The regeneration `AbortController` is created but never stored, so it cannot be cancelled.
+
+### P0: lint errors do not block anything
+
+A package with `lintSummary.passed === false` shows a banner, but I found no code path where lint errors prevent approving a deliverable or exporting the ZIP. The honesty rule is advisory at the point where it matters most.
+
+### P1: the lint has gaps and one false positive
+
+I probed `lintCampaignOutput` with ten cases:
+
+| Case | Result |
+| --- | --- |
+| Swedish "dock" ("however") in a visual direction | **False positive**: flagged as an invented dock |
+| "Our boat ride to the island" in a `hook` | Passes: hooks and body copy are not scanned for structures |
+| "award-winning" | Passes: nothing checks claims against `verifiedPress` |
+| "best sauna in Sweden", "world-class" | Passes, although both are on your own avoid list |
+| Mention of illness or a newborn in email copy | Passes: the privacy rule exists only in the prompt |
+| "The hut sleeps 4" | Passes: capacity is not checked against `unitCapacityGuests` |
+| "Book before 20 December" | Passes: invented deadlines are not checked |
+| "cabin" in a video shot's `lightAndColor` | Passes: only `scene` and `camera` are scanned |
+| Conditional aurora wording | Passes (correct) |
+| "säkert norrsken" | Flagged (correct) |
+
+Also, every issue is severity `error`, so there is no way to separate "must fix" from "check this".
+
+### P1: inputs are free text, so outputs are only loosely controlled
+
+- `dateWindow`, `hoursPerWeek`, `budgetCeiling` and `openNightsOrCapacity` are strings like "Winter season (next 4–6 weeks)" or "3–5 hrs/week". The model interprets them and code cannot check the result.
+- Calendar dates are only validated against the pattern `^\d{4}-\d{2}-\d{2}$`. A date like `2026-13-45`, a date in the past, a date outside the window, or ten posts in a week for a "3–5 hrs/week" team all pass.
+- "Today" is `new Date().toISOString().slice(0, 10)`, which is the UTC date, not the owner's local date.
+- Nothing checks that calendar channels are among the channels the owner selected.
+
+### P1: deliverables are weakly tied to the strategy
+
+Each deliverable prompt receives only the strategy headline, positioning and channel names. Phases, timing, assumptions and the stop/spend threshold are not passed, and there is no shared set of facts (offer, call to action, message pillars). Email, social and ads can drift apart, which reads as inconsistent to the owner.
+
+### P1: no measurement
+
+The engine records nothing about a run: calls, retries, whether the first answer was valid, which lint codes fired, tokens, time. The pipeline test uses the built-in mock provider, and I saw no test that feeds the repair loop malformed or over-limit model output end to end. There is no way to compare two models objectively. JSON-mode support is rediscovered on every call by sending it, getting a 400 and retrying, because the capability is never remembered.
+
+### P2: product and hygiene
+
+- **Hedetangen is still hardcoded in places.** `router.ts` defaults the offer to "Wood-fired sauna, cold lake plunge…" and the budget to "0–3000 SEK"; the Wizard placeholder says 1750; `jennifer.ts` and `context.ts` regexes include "visit sweden" and "3000"; `prompts.ts` names AuroraHut. The README calls the product "Mark & Jennifer… for small and medium sized businesses", but the code is single-tenant.
+- **Jennifer's chat cannot see the packages.** A follow-up like "make the email shorter" goes to a chat that has no idea the email exists.
+- **No revision history.** Regenerating a deliverable replaces it, and the previous version is only used as an anchor in the prompt.
+- **`PROJECT_PROFILE.md` in the repo root is stale.** It says there is no `package-lock.json` and that CI falls back to `npm install`. Both are no longer true. Delete it or keep it out of the repo.
+- **`App.tsx` is 1,578 lines.** The bundle is one 539 KB chunk (157 KB gzipped).
+
+## 3. Implementation plan
+
+Effort is a rough guess for one developer who knows the code.
+
+### Phase 0: quick wins (about 1 day total)
+
+1. Replace `Promise.all` with `Promise.allSettled` in the batch loop, so one failure no longer rejects siblings.
+2. Fix the Swedish "dock" false positive: split the structure word list per language and keep "dock" in the English list only.
+3. Pass strategy phases, timing and assumptions into every deliverable prompt and into regeneration.
+4. Use the local date for "today" (`toLocaleDateString('sv-SE')` gives `YYYY-MM-DD`).
+5. Delete `PROJECT_PROFILE.md`, decide the product name (README vs code) and make them agree.
+6. Disable **Approve** and ZIP export while a deliverable has lint errors, with an explicit "Approve anyway" that records a reason.
+
+### Phase 1: resilient generation run (2–3 days)
+
+Goal: a failure costs you one step, never the whole package.
+
+**Types**
+
+```ts
+type StepStatus = 'pending' | 'running' | 'ready' | 'failed';
+type PackageStatus = 'generating' | 'ready' | 'partial' | 'failed';
+
+interface CampaignDeliverable {
+  // existing fields…
+  step: StepStatus;
+  error?: { code: string; message: string };
+  attempts: number;
+}
+```
+
+**Tasks**
+
+- Engine creates the package skeleton first (strategy plus one `pending` deliverable per kind) and calls `onUpdate(pkg)` after every step. `App.tsx` saves each update to IndexedDB.
+- Run deliverables with a small worker pool and a `concurrency` parameter. Default it from `MODEL_METADATA` (1 for models with low `approxRpm` or unknown OpenRouter free models, 2 otherwise).
+- Add `retryFailedDeliverables(pkgId)` and show "Retry failed (2)" in `PackageView`. Resuming an interrupted package re-runs only `pending` and `failed` steps.
+- Replace the ad-hoc handlers with one `updatePackage(id, fn)` helper that reads the latest package from the store, applies `fn`, saves, then sets state. No saving inside state updaters.
+- Keep a `Map<deliverableId, AbortController>` so regeneration and the whole run can be cancelled.
+
+**Acceptance:** disable the network halfway through a run and a partial package exists with completed parts intact; "Retry failed" runs only the failed steps; ticking a checklist item during a regeneration is not lost.
+
+### Phase 2: predictable content (3–4 days)
+
+**2a. Structured intake.** Replace the free-text fields with typed ones:
+
+```ts
+interface CampaignIntake {
+  // existing…
+  startDate: string;        // YYYY-MM-DD
+  endDate: string;          // YYYY-MM-DD
+  maxPostsPerWeek: number;  // derived from hours/week with a visible default
+  budgetSek: number | null; // null = unknown
+  openNights?: number;
+}
+```
+
+Keep the old strings readable for existing packages (migration reads them, never rewrites them). The Wizard offers sensible defaults ("next 6 weeks", "2 posts/week") that the owner can change.
+
+**2b. Campaign spine.** Add to the strategy schema: `primaryOffer`, `primaryCta`, `messagePillars` (3), `keyDates`, `forbiddenClaims`. Inject the spine into every deliverable prompt, so email, social and ads share one message.
+
+**2c. Semantic validators** run inside the existing repair loop and return error strings the model can act on:
+
+```ts
+function validateCalendar(items: CalendarItem[], intake: CampaignIntake): string[] {
+  const errors: string[] = [];
+  const perWeek = new Map<string, number>();
+  for (const it of items) {
+    const d = new Date(`${it.date}T00:00:00`);
+    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== it.date)
+      errors.push(`${it.date} is not a real date`);
+    else if (it.date < intake.startDate || it.date > intake.endDate)
+      errors.push(`${it.date} is outside ${intake.startDate}..${intake.endDate}`);
+    if (!intake.channels.some(c => it.channel.toLowerCase().includes(c.toLowerCase())))
+      errors.push(`channel "${it.channel}" was not selected`);
+    const wk = isoWeek(d);
+    perWeek.set(wk, (perWeek.get(wk) ?? 0) + 1);
+  }
+  for (const [wk, n] of perWeek)
+    if (n > intake.maxPostsPerWeek) errors.push(`${wk}: ${n} items exceeds ${intake.maxPostsPerWeek}/week`);
+  return errors;
+}
+```
+
+Also add: Swedish fields actually detect as Swedish and differ from the English fields (reuse `detectMessageLanguage`), and platform limits as schema `maxLength` (caption 2200, hashtags at most 8, email subject at most 60, ad headline at most 40), which makes the repair loop enforce them for free.
+
+**2d. Lint v2.**
+
+- Scan fields by kind: copy fields (hook, body, subject, headline) for claims, price, weather and privacy; visual fields (visualDirection, scene, camera, lightAndColor, feeling) for structures.
+- New rules: `UNVERIFIED_CLAIM` (awards or press must match `verifiedPress`), `SUPERLATIVE` (terms from `guardrails.avoid` plus "best", "world-class", "#1"), `PERSONAL_DETAIL` (a `doNotMention` list in the business profile), `UNSUPPLIED_CAPACITY` (numbers of guests not matching `unitCapacityGuests`), `INVENTED_DEADLINE` (dates in copy not supplied by the intake).
+- Add a `warning` severity. Errors block approval and export; warnings need a glance.
+
+**Acceptance:** the ten probe cases in section 2 all behave as the table says they should ("dock" passes in Swedish, the other nine flagged or passed as intended), and a calendar with a past date, a 10-posts week, or an unselected channel is repaired automatically.
+
+### Phase 3: measure and lock quality (2 days)
+
+- Store a `runLog` on each package: per step the model, attempts, whether the first answer was valid, lint codes, tokens, milliseconds. Show it in the debug drawer and in the export.
+- Cache JSON-mode support per `provider:model` (in memory, persisted in `localStorage`). Skip `response_format` for models known not to support it, and drop the heuristic in `useJsonMode`.
+- Add `tests/fixtures/` with raw recorded model outputs (fenced JSON, `<think>` blocks, truncated JSON, wrong language, over-limit text, invented prices) and replay them through extract, validate, repair prompt construction and lint.
+- Add an opt-in `npm run eval` that runs the golden winter case against a key from the environment and prints a scorecard per model: first-pass validity, repaired rate, lint errors after repair, calls, seconds.
+- Pick your default model from that scorecard instead of from feel, and record it in `model-metadata.ts`.
+
+**Acceptance:** you can state, for the default model, its first-pass validity rate and its median calls per package.
+
+### Phase 4: finish the product shape (2–3 days)
+
+- Move remaining Hedetangen specifics into `BusinessProfile`: `defaultOffer`, `budgetDefaults`, `seasonKeywords`, `doNotMention`, `honestyRule` as a template with the business name. Then update `router.ts`, the Wizard placeholder, `context.ts`, `jennifer.ts` and `prompts.ts` to read from it.
+- Give Jennifer's chat the active package: its strategy headline, spine and deliverable summaries, so follow-ups refer to real content.
+- Keep the last two versions of each deliverable with an undo.
+- Add a quick-start path in the Wizard for the common case ("fill winter nights"): two questions, everything else defaulted.
+- Video: export a per-shot prompt pack with a standard negative prompt and the reference-photo rule applied, so atmosphere-only prompts are ready to paste into a video model.
+
+### Phase 5: engineering hygiene (1–2 days)
+
+- Split `App.tsx`: move package logic into a `useCampaigns` hook and chat logic into a `useChat` hook.
+- Lazy-load `PackageView`, `ModulesView`, `Wizard` and the import/export modal with `React.lazy`.
+- Add a storage test for the v1 to v2 IndexedDB upgrade with data present in v1.
+
+## 4. Definition of done for "reliable and predictable"
+
+- A failed step never loses completed work, and retry touches only what failed.
+- On the default model, at least 90% of structured steps are valid on the first answer, and fewer than 5% of packages end with lint errors after repair.
+- Every calendar date is real, inside the window and within the owner's weekly capacity.
+- No deliverable with a lint error can be approved or exported without an explicit override.
+- Email, social and ads visibly share one offer, one call to action and the same message pillars.
+- The golden-case scorecard is re-run whenever the default model or prompts change.
+
+## 5. Suggested order
+
+Week 1: Phase 0, then Phase 1. Week 2: Phase 2a–2c. Week 3: Phase 2d and Phase 3. After that, Phase 4 and 5 in whichever order the product needs. If time is short, do Phase 0, Phase 1 and the semantic calendar validator from Phase 2: those three remove most of the visible unpredictability.

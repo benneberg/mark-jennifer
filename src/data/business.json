@@ -27,5 +27,13 @@
   ],
   "voice": "Genuine, understated luxury in raw Swedish nature. Warm, quiet, confident, sensory. Short sentences and specific details over adjectives.",
   "defaultChannels": ["Email", "Instagram", "Facebook", "Website"],
+  "defaultOffer": "Wood-fired sauna, cold lake plunge & private overnight stay",
+  "budgetDefaults": [
+    "0 SEK (owned channels only)",
+    "1500 SEK max ad spend",
+    "3000 SEK max ad spend"
+  ],
+  "seasonKeywords": ["winter", "vinter", "sauna", "bastu", "ice bath", "isbad"],
+  "doNotMention": ["hospital", "baby", "newborn", "illness", "medical", "sjukhus", "bebis", "nyfödd"],
   "updatedAt": "2026-01-15T10:00:00.000Z"
 }

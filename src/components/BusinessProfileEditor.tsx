@@ -30,6 +30,16 @@ export function BusinessProfileEditor({
   const [defaultRateSek, setDefaultRateSek] = useState(
     String(profile.defaultRatePerPersonNightSek)
   );
+  const [defaultOffer, setDefaultOffer] = useState(profile.defaultOffer ?? '');
+  const [budgetDefaultsText, setBudgetDefaultsText] = useState(
+    (profile.budgetDefaults ?? []).join('\n')
+  );
+  const [seasonKeywordsText, setSeasonKeywordsText] = useState(
+    (profile.seasonKeywords ?? []).join(', ')
+  );
+  const [doNotMentionText, setDoNotMentionText] = useState(
+    (profile.doNotMention ?? []).join(', ')
+  );
   const [offeringsText, setOfferingsText] = useState(profile.offerings.join('\n'));
   const [extrasText, setExtrasText] = useState(profile.extras.join('\n'));
   const [pressText, setPressText] = useState(profile.verifiedPress.join('\n'));
@@ -46,6 +56,10 @@ export function BusinessProfileEditor({
     setAccommodation(profile.accommodation);
     setUnitCapacityGuests(String(profile.unitCapacityGuests));
     setDefaultRateSek(String(profile.defaultRatePerPersonNightSek));
+    setDefaultOffer(profile.defaultOffer ?? '');
+    setBudgetDefaultsText((profile.budgetDefaults ?? []).join('\n'));
+    setSeasonKeywordsText((profile.seasonKeywords ?? []).join(', '));
+    setDoNotMentionText((profile.doNotMention ?? []).join(', '));
     setOfferingsText(profile.offerings.join('\n'));
     setExtrasText(profile.extras.join('\n'));
     setPressText(profile.verifiedPress.join('\n'));
@@ -71,6 +85,10 @@ export function BusinessProfileEditor({
     const capacity = Number(unitCapacityGuests);
     const rate = Number(defaultRateSek);
 
+    const budgetDefaults = toLines(budgetDefaultsText);
+    const seasonKeywords = toCommaList(seasonKeywordsText);
+    const doNotMention = toCommaList(doNotMentionText);
+
     const next: BusinessProfile = {
       businessName: businessName.trim() || defaults.businessName,
       owners: toCommaList(ownersText),
@@ -86,6 +104,10 @@ export function BusinessProfileEditor({
       verifiedPress: toLines(pressText),
       voice: voice.trim() || defaults.voice,
       defaultChannels: toCommaList(channelsText),
+      ...(defaultOffer.trim() ? { defaultOffer: defaultOffer.trim() } : {}),
+      ...(budgetDefaults.length ? { budgetDefaults } : {}),
+      ...(seasonKeywords.length ? { seasonKeywords } : {}),
+      ...(doNotMention.length ? { doNotMention } : {}),
       updatedAt: nowIso(),
     };
 
@@ -111,8 +133,8 @@ export function BusinessProfileEditor({
       <div className="p-4 rounded-[22px] bg-[var(--sand)] dark:bg-[#1C1C1A] border border-[var(--border)] text-xs text-[#181817] dark:text-[#F4EFE4] space-y-1">
         <div className="font-semibold">Factual Business Baseline</div>
         <p className="opacity-80 leading-relaxed">
-          All campaigns, modules, and Jennifer replies draw facts, rates, offerings, and verified
-          press from here instead of guessing.
+          All campaigns, modules, and Jennifer replies draw facts, rates, offerings, defaults, and
+          privacy exclusions from here instead of hardcoding.
         </p>
       </div>
 
@@ -174,7 +196,7 @@ export function BusinessProfileEditor({
             <input
               type="number"
               min={1}
-              max={50}
+              max={500}
               value={unitCapacityGuests}
               onChange={(e) => setUnitCapacityGuests(e.target.value)}
               className={`min-h-[42px] font-mono-tabular ${fieldCls}`}
@@ -193,6 +215,19 @@ export function BusinessProfileEditor({
               className={`min-h-[42px] font-mono-tabular ${fieldCls}`}
             />
           </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-[var(--text-muted)] mb-1">
+            Default Campaign Offer
+          </label>
+          <input
+            type="text"
+            value={defaultOffer}
+            onChange={(e) => setDefaultOffer(e.target.value)}
+            placeholder="Primary offer used to pre-fill campaign builder"
+            className={`min-h-[42px] ${fieldCls}`}
+          />
         </div>
 
         <div>
@@ -241,6 +276,43 @@ export function BusinessProfileEditor({
             onChange={(e) => setExtrasText(e.target.value)}
             className={fieldCls}
           />
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-[var(--text-muted)] mb-1">
+            Default Budget Options (one per line)
+          </label>
+          <textarea
+            rows={2}
+            value={budgetDefaultsText}
+            onChange={(e) => setBudgetDefaultsText(e.target.value)}
+            className={fieldCls}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-[var(--text-muted)] mb-1">
+              Season Keywords (comma-separated)
+            </label>
+            <input
+              type="text"
+              value={seasonKeywordsText}
+              onChange={(e) => setSeasonKeywordsText(e.target.value)}
+              className={`min-h-[42px] ${fieldCls}`}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[var(--text-muted)] mb-1">
+              Privacy / Do Not Mention (comma-separated)
+            </label>
+            <input
+              type="text"
+              value={doNotMentionText}
+              onChange={(e) => setDoNotMentionText(e.target.value)}
+              className={`min-h-[42px] ${fieldCls}`}
+            />
+          </div>
         </div>
 
         <div>
@@ -301,7 +373,7 @@ export function BusinessProfileEditor({
       <ConfirmModal
         open={resetOpen}
         title="Reset business profile to defaults?"
-        description="This restores the default Hedetangen business profile facts and rates."
+        description="This restores the default business profile facts, defaults, and privacy exclusions."
         confirmLabel="Reset"
         onConfirm={handleConfirmReset}
         onCancel={() => setResetOpen(false)}

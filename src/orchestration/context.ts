@@ -3,7 +3,13 @@ import {
   HISTORY_MAX_MESSAGES,
   HISTORY_MAX_TOKENS_APPROX,
 } from '../constants';
-import type { ChatCompletionMessage, ChatMessage, Expert, SessionFacts } from '../types';
+import type {
+  BusinessProfile,
+  ChatCompletionMessage,
+  ChatMessage,
+  Expert,
+  SessionFacts,
+} from '../types';
 
 export function resolveExpert(nameOrId: string, experts: Expert[]): Expert | null {
   const target = nameOrId.trim().toLowerCase();
@@ -72,7 +78,8 @@ function uniqueItems(items: Array<string | undefined>, max = 12): string[] | und
 
 export function extractDeterministicFacts(
   userMessage: string,
-  referencePhoto?: string
+  referencePhoto?: string,
+  businessProfile?: BusinessProfile
 ): Partial<SessionFacts> {
   const patch: Partial<SessionFacts> = {};
   const text = userMessage.trim();
@@ -132,7 +139,12 @@ export function extractDeterministicFacts(
   if (/\b(email|e-?mail|mejl|nyhetsbrev|list)\b/i.test(lower)) channels.push('Email list');
   if (channels.length > 0) patch.channels = channels;
 
-  if (/(sauna|bastu).*(ice\s*bath|isbad)|(ice\s*bath|isbad).*(sauna|bastu)/i.test(lower)) {
+  const matchingSeasonKeywords = (businessProfile?.seasonKeywords ?? []).filter((kw) =>
+    lower.includes(kw.toLowerCase())
+  );
+  if (matchingSeasonKeywords.length > 0) {
+    patch.focus = `${matchingSeasonKeywords.slice(0, 3).join(', ')} campaign`;
+  } else if (/(sauna|bastu).*(ice\s*bath|isbad)|(ice\s*bath|isbad).*(sauna|bastu)/i.test(lower)) {
     patch.focus = 'Winter sauna and ice bath campaign';
   } else if (/(winter|vinter)/i.test(lower) && /(aurora|norrsken|sauna|bastu)/i.test(lower)) {
     patch.focus = 'Winter campaign (sauna, ice bath, weather-conditional aurora)';
@@ -152,12 +164,12 @@ export function detectMessageLanguage(text: string): 'sv' | 'en' | 'unknown' {
   const svDiacritics = (trimmed.match(/[åäöÅÄÖ]/g) ?? []).length;
   const svWords = (
     trimmed.match(
-      /\b(kan|vi|ska|och|för|med|till|inte|så|mycket|pengar|kampanj|bastu|isbad|vintern|vinter|kortare|mindre|mejl|epost|gäster|annonser|just nu|vad|gör|behöver|skriva|skriv|hej|tack)\b/gi
+      /\b(kan|vi|ska|och|att|det|som|är|på|med|för|till|inte|men|vid|av|ett|en|den|detta|utan|inget|inga|över|under|dock|så|mycket|pengar|kampanj|bastu|isbad|vintern|vinter|kortare|mindre|mejl|epost|gäster|annonser|just nu|vad|gör|behöver|skriva|skriv|hej|tack|sjön|vattnet|nätter|kvällar|stilla|varm|kall|från|hos|er|oss)\b/gi
     ) ?? []
   ).length;
   const enWords = (
     trimmed.match(
-      /\b(the|and|we|what|would|you|can|make|shorter|write|email|for|our|list|winter|bookings|ads|budget|awards|use|that|ok|now|please|some|sample|how|this|week)\b/gi
+      /\b(the|and|we|what|would|you|can|make|shorter|write|email|for|our|list|winter|bookings|ads|budget|awards|use|that|ok|now|please|some|sample|how|this|week|with|from|into|dock|lake|water|night|quiet)\b/gi
     ) ?? []
   ).length;
 
@@ -178,7 +190,7 @@ export function isActionableMarketingRequest(text: string): boolean {
     );
   if (isSimpleGreeting) return false;
 
-  return /(what would you|this week|plan|strategy|campaign|kampanj|caption|copy|rewrite|shorten|kortare|less poetic|email|mejl|epost|nyhetsbrev|newsletter|post|instagram|facebook|calendar|kalender|budget|3000|kr|sek|pricing|price|roi|break.?even|award|sample|visit sweden|visual|shot|video|photo|research|competitor|trend|sauna|bastu|ice bath|isbad|bookings|bokningar)/i.test(
+  return /(what would you|this week|plan|strategy|campaign|kampanj|caption|copy|rewrite|shorten|kortare|less poetic|email|mejl|epost|nyhetsbrev|newsletter|post|instagram|facebook|calendar|kalender|budget|kr|sek|eur|usd|pricing|price|roi|break.?even|award|press|sample|visual|shot|video|photo|research|competitor|trend|bookings|bokningar)/i.test(
     trimmed
   );
 }

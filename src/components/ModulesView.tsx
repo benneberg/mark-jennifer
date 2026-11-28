@@ -12,6 +12,7 @@ import type {
   LanguagePref,
   LibraryItemType,
 } from '../types';
+import { addDaysLocalIso, getLocalIsoDate } from '../utils/dates';
 import { SafeMarkdown } from '../utils/markdown';
 
 type ModuleTab = 'video' | 'calendar' | 'research';
@@ -47,16 +48,22 @@ export function ModulesView({
   const [copied, setCopied] = useState(false);
 
   // Video state
-  const [videoMood, setVideoMood] = useState('Wood-fired sauna steam & winter lake stillness');
+  const [videoMood, setVideoMood] = useState(
+    businessProfile.defaultOffer || 'Wood-fired sauna steam & winter lake stillness'
+  );
   const [videoRefPhoto, setVideoRefPhoto] = useState('');
   const [videoLang, setVideoLang] = useState<LanguagePref>(settings.language);
 
   // Calendar state
   const [linkedPkgId, setLinkedPkgId] = useState<string>(packages[0]?.id ?? '');
   const [calWindow, setCalWindow] = useState('Next 2 weeks');
-  const [calChannels, setCalChannels] = useState('Email, Instagram, Website');
+  const [calChannels, setCalChannels] = useState(
+    businessProfile.defaultChannels.slice(0, 3).join(', ') || 'Email, Instagram, Website'
+  );
   const [calOffer, setCalOffer] = useState(
-    businessProfile.offerings.slice(0, 2).join(' + ') || 'Private island overnight stay'
+    businessProfile.defaultOffer ||
+      businessProfile.offerings.slice(0, 2).join(' + ') ||
+      'Private seasonal stay'
   );
 
   // Research state
@@ -75,6 +82,7 @@ export function ModulesView({
 
     try {
       const linkedPkg = packages.find((p) => p.id === linkedPkgId);
+      const todayIso = getLocalIsoDate();
 
       let intake: CampaignIntake;
       let extraContext: string | undefined;
@@ -88,7 +96,7 @@ export function ModulesView({
           deliverables: ['video'],
           dateWindow: 'Current season',
           openNightsOrCapacity: `${businessProfile.unitCapacityGuests} guests`,
-          coreOffer: videoMood.trim() || 'Sauna and private island stillness',
+          coreOffer: videoMood.trim() || businessProfile.defaultOffer || 'Seasonal stillness',
           budgetCeiling: '0 SEK',
           hoursPerWeek: '3–5 hrs/week',
           referencePhoto: videoRefPhoto.trim() || undefined,
@@ -106,14 +114,14 @@ export function ModulesView({
                 .filter(Boolean),
               deliverables: ['calendar'],
               dateWindow: calWindow.trim() || 'Next 2 weeks',
+              startDate: todayIso,
+              endDate: addDaysLocalIso(todayIso, 21),
+              maxPostsPerWeek: 2,
               openNightsOrCapacity: `${businessProfile.unitCapacityGuests} guests`,
-              coreOffer: calOffer.trim() || 'Private island stay',
+              coreOffer: calOffer.trim() || businessProfile.defaultOffer || 'Private stay',
               budgetCeiling: '0 SEK (owned channels first)',
               hoursPerWeek: '3–5 hrs/week',
             };
-        if (linkedPkg) {
-          extraContext = `Aligned with campaign strategy: ${linkedPkg.strategy.headline}`;
-        }
       } else {
         intake = {
           goal: 'Research Brief',
@@ -137,6 +145,7 @@ export function ModulesView({
         settings,
         guardrails,
         businessProfile,
+        strategy: tab === 'calendar' ? linkedPkg?.strategy : undefined,
         extraContext,
         signal: controller.signal,
       });
@@ -403,12 +412,19 @@ export function ModulesView({
                   <button
                     type="button"
                     onClick={() => {
-                      const ics = calendarToICS(calItems, 'Hedetangen Content Calendar');
+                      const ics = calendarToICS(
+                        calItems,
+                        `${businessProfile.businessName} Content Calendar`
+                      );
                       const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement('a');
                       a.href = url;
-                      a.download = 'hedetangen-calendar.ics';
+                      a.download = `${
+                        businessProfile.businessName
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]+/g, '-') || 'studio'
+                      }-calendar.ics`;
                       document.body.appendChild(a);
                       a.click();
                       a.remove();

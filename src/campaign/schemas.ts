@@ -1,8 +1,12 @@
+import { detectMessageLanguage } from '../orchestration/context';
 import type {
   CampaignCalendarItem,
   CampaignDeliverableKind,
+  CampaignIntake,
   CampaignStrategy,
+  LanguagePref,
 } from '../types';
+import { getLocalIsoDate, isoWeekKey } from '../utils/dates';
 import { type JsonSchemaNode, validateSchema } from '../utils/validate';
 
 export interface SocialPostItem {
@@ -72,6 +76,11 @@ export const STRATEGY_JSON_SCHEMA: JsonSchemaNode = {
   required: [
     'headline',
     'positioning',
+    'primaryOffer',
+    'primaryCta',
+    'messagePillars',
+    'keyDates',
+    'forbiddenClaims',
     'rankedChannels',
     'phases',
     'assumptions',
@@ -81,6 +90,23 @@ export const STRATEGY_JSON_SCHEMA: JsonSchemaNode = {
   properties: {
     headline: { type: 'string', minLength: 5, maxLength: 240 },
     positioning: { type: 'string', minLength: 10, maxLength: 1200 },
+    primaryOffer: { type: 'string', minLength: 3, maxLength: 240 },
+    primaryCta: { type: 'string', minLength: 2, maxLength: 160 },
+    messagePillars: {
+      type: 'array',
+      maxItems: 5,
+      items: { type: 'string', minLength: 3, maxLength: 200 },
+    },
+    keyDates: {
+      type: 'array',
+      maxItems: 10,
+      items: { type: 'string', minLength: 2, maxLength: 160 },
+    },
+    forbiddenClaims: {
+      type: 'array',
+      maxItems: 10,
+      items: { type: 'string', minLength: 2, maxLength: 180 },
+    },
     rankedChannels: {
       type: 'array',
       maxItems: 8,
@@ -127,8 +153,8 @@ export const SOCIAL_JSON_SCHEMA: JsonSchemaNode = {
           platform: { type: 'string', minLength: 2, maxLength: 60 },
           format: { type: 'string', minLength: 2, maxLength: 60 },
           hook: { type: 'string', minLength: 3, maxLength: 240 },
-          bodySv: { type: 'string', minLength: 5, maxLength: 2000 },
-          bodyEn: { type: 'string', minLength: 5, maxLength: 2000 },
+          bodySv: { type: 'string', minLength: 5, maxLength: 2200 },
+          bodyEn: { type: 'string', minLength: 5, maxLength: 2200 },
           ctaSv: { type: 'string', minLength: 2, maxLength: 200 },
           ctaEn: { type: 'string', minLength: 2, maxLength: 200 },
           hashtags: { type: 'array', maxItems: 8, items: { type: 'string', minLength: 2, maxLength: 50 } },
@@ -143,8 +169,8 @@ export const EMAIL_JSON_SCHEMA: JsonSchemaNode = {
   type: 'object',
   required: ['subjectSv', 'subjectEn', 'previewText', 'bodySv', 'bodyEn', 'ctaSv', 'ctaEn', 'sendNotes'],
   properties: {
-    subjectSv: { type: 'string', minLength: 4, maxLength: 200 },
-    subjectEn: { type: 'string', minLength: 4, maxLength: 200 },
+    subjectSv: { type: 'string', minLength: 4, maxLength: 60 },
+    subjectEn: { type: 'string', minLength: 4, maxLength: 60 },
     previewText: { type: 'string', minLength: 2, maxLength: 240 },
     bodySv: { type: 'string', minLength: 20, maxLength: 4000 },
     bodyEn: { type: 'string', minLength: 20, maxLength: 4000 },
@@ -166,8 +192,8 @@ export const AD_JSON_SCHEMA: JsonSchemaNode = {
         required: ['angle', 'headlineSv', 'headlineEn', 'primaryTextSv', 'primaryTextEn', 'cta', 'visualDirection'],
         properties: {
           angle: { type: 'string', minLength: 2, maxLength: 100 },
-          headlineSv: { type: 'string', minLength: 3, maxLength: 180 },
-          headlineEn: { type: 'string', minLength: 3, maxLength: 180 },
+          headlineSv: { type: 'string', minLength: 3, maxLength: 40 },
+          headlineEn: { type: 'string', minLength: 3, maxLength: 40 },
           primaryTextSv: { type: 'string', minLength: 5, maxLength: 1500 },
           primaryTextEn: { type: 'string', minLength: 5, maxLength: 1500 },
           cta: { type: 'string', minLength: 2, maxLength: 100 },
@@ -364,14 +390,173 @@ export function validateParsedPayload(
       errors: res.errors.map((e) => `${e.path}: ${e.message}`),
     };
   }
-  // Ensure non-empty top-level arrays
   const obj = parsed as Record<string, unknown>;
-  for (const key of ['posts', 'variants', 'items', 'shots', 'sections', 'findings', 'phases', 'rankedChannels']) {
+  for (const key of [
+    'posts',
+    'variants',
+    'items',
+    'shots',
+    'sections',
+    'findings',
+    'phases',
+    'rankedChannels',
+    'messagePillars',
+  ]) {
     if (Array.isArray(obj[key]) && (obj[key] as unknown[]).length === 0) {
       return { valid: false, errors: [`$.${key}: must contain at least 1 item`] };
     }
   }
   return { valid: true, errors: [] };
+}
+
+export function deriveMaxPostsPerWeek(hoursPerWeek?: string): number {
+  if (!hoursPerWeek) return 2;
+  const nums = hoursPerWeek.match(/\d+/g)?.map(Number) ?? [];
+  const maxHours = nums.length ? Math.max(...nums) : 4;
+  if (maxHours <= 3) return 1;
+  if (maxHours <= 6) return 2;
+  if (maxHours <= 10) return 3;
+  return 4;
+}
+
+function channelMatchesSelected(itemChannel: string, selectedChannels: string[]): boolean {
+  const ic = itemChannel.trim().toLowerCase();
+  if (!ic) return false;
+  for (const raw of selectedChannels) {
+    const sc = raw.trim().toLowerCase();
+    if (!sc) continue;
+    if (ic.includes(sc) || sc.includes(ic)) return true;
+    if (
+      (sc.includes('email') && /(e-?post|mejl|newsletter|nyhetsbrev)/i.test(ic)) ||
+      (sc.includes('instagram') && /\b(ig|insta|reel|carousel)\b/i.test(ic)) ||
+      (sc.includes('website') && /\b(web|landing|site|hemsida)\b/i.test(ic))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function validateCalendarSemantics(
+  items: CampaignCalendarItem[],
+  intake: Pick<
+    CampaignIntake,
+    'startDate' | 'endDate' | 'maxPostsPerWeek' | 'hoursPerWeek' | 'channels'
+  >,
+  localTodayIso = getLocalIsoDate()
+): string[] {
+  const errors: string[] = [];
+  const perWeek = new Map<string, number>();
+  const maxPerWeek = intake.maxPostsPerWeek ?? deriveMaxPostsPerWeek(intake.hoursPerWeek);
+
+  for (const it of items) {
+    const parts = it.date.split('-').map(Number);
+    const d =
+      parts.length === 3 && parts.every((n) => Number.isFinite(n))
+        ? new Date(parts[0], parts[1] - 1, parts[2])
+        : new Date(Number.NaN);
+
+    if (Number.isNaN(d.getTime()) || getLocalIsoDate(d) !== it.date) {
+      errors.push(`$.items: "${it.date}" is not a real calendar date.`);
+      continue;
+    }
+
+    const effectiveStart =
+      intake.startDate && intake.startDate > localTodayIso ? intake.startDate : localTodayIso;
+    if (it.date < effectiveStart) {
+      errors.push(
+        `$.items: "${it.date}" is in the past or before the start date (${effectiveStart}).`
+      );
+    } else if (intake.endDate && it.date > intake.endDate) {
+      errors.push(`$.items: "${it.date}" is after the campaign end date (${intake.endDate}).`);
+    }
+
+    if (intake.channels.length > 0 && !channelMatchesSelected(it.channel, intake.channels)) {
+      errors.push(
+        `$.items: channel "${it.channel}" was not selected in intake (${intake.channels.join(', ')}).`
+      );
+    }
+
+    const wk = isoWeekKey(d);
+    perWeek.set(wk, (perWeek.get(wk) ?? 0) + 1);
+  }
+
+  for (const [wk, count] of perWeek.entries()) {
+    if (count > maxPerWeek) {
+      errors.push(
+        `$.items: week ${wk} schedules ${count} items, exceeding max ${maxPerWeek}/week.`
+      );
+    }
+  }
+
+  return errors;
+}
+
+function checkLanguagePair(
+  path: string,
+  svText: unknown,
+  enText: unknown,
+  errors: string[]
+): void {
+  if (typeof svText !== 'string' || typeof enText !== 'string') return;
+  const sv = svText.trim();
+  const en = enText.trim();
+  if (!sv || !en) return;
+  if (sv.toLowerCase() === en.toLowerCase()) {
+    errors.push(`${path}: Swedish and English fields must not be identical copies.`);
+    return;
+  }
+  if (sv.length >= 25 && detectMessageLanguage(sv) === 'en') {
+    errors.push(`${path}Sv: detected English text in Swedish field; write native Swedish.`);
+  }
+  if (en.length >= 25 && detectMessageLanguage(en) === 'sv') {
+    errors.push(`${path}En: detected Swedish text in English field; write native English.`);
+  }
+}
+
+export function validateLanguageSeparation(
+  kind: CampaignDeliverableKind,
+  parsed: unknown,
+  language: LanguagePref
+): string[] {
+  if (language !== 'bilingual' && language !== 'auto') return [];
+  if (!parsed || typeof parsed !== 'object') return [];
+
+  const obj = parsed as Record<string, unknown>;
+  const errors: string[] = [];
+
+  if (kind === 'social' && Array.isArray(obj.posts)) {
+    obj.posts.forEach((p, idx) => {
+      if (!p || typeof p !== 'object') return;
+      const rec = p as Record<string, unknown>;
+      checkLanguagePair(`$.posts[${idx}].body`, rec.bodySv, rec.bodyEn, errors);
+      checkLanguagePair(`$.posts[${idx}].cta`, rec.ctaSv, rec.ctaEn, errors);
+    });
+  } else if (kind === 'email') {
+    checkLanguagePair('$.subject', obj.subjectSv, obj.subjectEn, errors);
+    checkLanguagePair('$.body', obj.bodySv, obj.bodyEn, errors);
+    checkLanguagePair('$.cta', obj.ctaSv, obj.ctaEn, errors);
+  } else if (kind === 'ad' && Array.isArray(obj.variants)) {
+    obj.variants.forEach((v, idx) => {
+      if (!v || typeof v !== 'object') return;
+      const rec = v as Record<string, unknown>;
+      checkLanguagePair(`$.variants[${idx}].headline`, rec.headlineSv, rec.headlineEn, errors);
+      checkLanguagePair(`$.variants[${idx}].primaryText`, rec.primaryTextSv, rec.primaryTextEn, errors);
+    });
+  } else if (kind === 'landing') {
+    checkLanguagePair('$.heroHeadline', obj.heroHeadlineSv, obj.heroHeadlineEn, errors);
+    checkLanguagePair('$.subheadline', obj.subheadlineSv, obj.subheadlineEn, errors);
+    if (Array.isArray(obj.sections)) {
+      obj.sections.forEach((s, idx) => {
+        if (!s || typeof s !== 'object') return;
+        const rec = s as Record<string, unknown>;
+        checkLanguagePair(`$.sections[${idx}].body`, rec.bodySv, rec.bodyEn, errors);
+      });
+    }
+    checkLanguagePair('$.cta', obj.ctaSv, obj.ctaEn, errors);
+  }
+
+  return errors;
 }
 
 export function formatStrategyMarkdown(strategy: CampaignStrategy): string {
@@ -380,14 +565,38 @@ export function formatStrategyMarkdown(strategy: CampaignStrategy): string {
     '',
     strategy.positioning,
     '',
+  ];
+
+  if (
+    strategy.primaryOffer ||
+    strategy.primaryCta ||
+    strategy.messagePillars?.length ||
+    strategy.keyDates?.length
+  ) {
+    lines.push('### Campaign Spine');
+    if (strategy.primaryOffer) lines.push(`- **Primary offer:** ${strategy.primaryOffer}`);
+    if (strategy.primaryCta) lines.push(`- **Primary CTA:** ${strategy.primaryCta}`);
+    if (strategy.messagePillars?.length) {
+      lines.push(`- **Message pillars:** ${strategy.messagePillars.join(' · ')}`);
+    }
+    if (strategy.keyDates?.length) {
+      lines.push(`- **Key dates:** ${strategy.keyDates.join(' · ')}`);
+    }
+    if (strategy.forbiddenClaims?.length) {
+      lines.push(`- **Forbidden claims:** ${strategy.forbiddenClaims.join(' · ')}`);
+    }
+    lines.push('');
+  }
+
+  lines.push(
     '### Ranked Channels',
     ...strategy.rankedChannels
       .slice()
       .sort((a, b) => a.priority - b.priority)
       .map((c) => `${c.priority}. **${c.channel}** — ${c.rationale}`),
     '',
-    '### Execution Plan',
-  ];
+    '### Execution Plan'
+  );
 
   for (const ph of strategy.phases) {
     lines.push(`#### ${ph.title} (${ph.timing})`);
@@ -398,7 +607,7 @@ export function formatStrategyMarkdown(strategy: CampaignStrategy): string {
   }
 
   if (strategy.stopSpendThreshold) {
-    lines.push(`### Spend / Stop Threshold`, strategy.stopSpendThreshold, '');
+    lines.push('### Spend / Stop Threshold', strategy.stopSpendThreshold, '');
   }
   if (strategy.assumptions.length) {
     lines.push('### Assumptions', ...strategy.assumptions.map((a) => `- ${a}`), '');
@@ -412,7 +621,7 @@ export function formatStrategyMarkdown(strategy: CampaignStrategy): string {
 
 export function formatDeliverableMarkdown(kind: CampaignDeliverableKind, data: unknown): string {
   if (kind === 'social') {
-    const posts = ((data as { posts?: SocialPostItem[] }).posts ?? []);
+    const posts = (data as { posts?: SocialPostItem[] }).posts ?? [];
     return posts
       .map(
         (p, idx) =>
@@ -424,7 +633,7 @@ export function formatDeliverableMarkdown(kind: CampaignDeliverableKind, data: u
   if (kind === 'email') {
     const e = data as EmailDeliverableData;
     return [
-      `### Email Campaign`,
+      '### Email Campaign',
       `**Subject (SV):** ${e.subjectSv}`,
       `**Subject (EN):** ${e.subjectEn}`,
       `**Preview:** ${e.previewText}`,
@@ -440,7 +649,7 @@ export function formatDeliverableMarkdown(kind: CampaignDeliverableKind, data: u
   }
 
   if (kind === 'ad') {
-    const variants = ((data as { variants?: AdVariantItem[] }).variants ?? []);
+    const variants = (data as { variants?: AdVariantItem[] }).variants ?? [];
     return variants
       .map(
         (v, idx) =>
@@ -464,7 +673,7 @@ export function formatDeliverableMarkdown(kind: CampaignDeliverableKind, data: u
   }
 
   if (kind === 'video') {
-    const shots = ((data as { shots?: VideoShotItem[] }).shots ?? []);
+    const shots = (data as { shots?: VideoShotItem[] }).shots ?? [];
     return shots
       .map(
         (s) =>
@@ -488,7 +697,6 @@ export function formatDeliverableMarkdown(kind: CampaignDeliverableKind, data: u
     ].join('\n\n');
   }
 
-  // research
   const r = data as ResearchDeliverableData;
   return [
     `## ${r.title}`,

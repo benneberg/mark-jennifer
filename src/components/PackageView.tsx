@@ -8,15 +8,19 @@ import {
   CheckCircle2,
   Copy,
   FileText,
+  Film,
   Loader2,
   MessageSquare,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Square,
   Trash2,
 } from 'lucide-react';
 import {
   buildCompletePackageZip,
   buildPackageHandbookMarkdown,
+  buildVideoPromptPack,
   calendarToICS,
   extractCalendarItems,
 } from '../campaign/exportPackage';
@@ -35,17 +39,26 @@ interface PackageViewProps {
   packages: CampaignPackage[];
   activePackageId: string | null;
   businessProfile: BusinessProfile;
+  pkgGenerating?: boolean;
+  pkgProgressLabel?: string | null;
   regeneratingDeliverableId?: string | null;
   onSelectPackage: (id: string) => void;
   onNewPackage: () => void;
   onNewWinterPackage?: () => void;
+  onRetryFailed: (pkgId: string) => Promise<void>;
   onToggleChecklistTask: (pkgId: string, taskId: string) => Promise<void>;
-  onToggleDeliverableApprove: (pkgId: string, deliverableId: string) => Promise<void>;
+  onToggleDeliverableApprove: (
+    pkgId: string,
+    deliverableId: string,
+    overrideReason?: string
+  ) => Promise<void>;
   onRegenerateDeliverable: (
     pkg: CampaignPackage,
     deliverable: CampaignDeliverable,
     instruction: string
   ) => Promise<void>;
+  onCancelRegenerate: (deliverableId: string) => void;
+  onUndoDeliverable: (pkgId: string, deliverableId: string) => Promise<void>;
   onSaveDeliverableToLibrary: (
     pkg: CampaignPackage,
     deliverable: CampaignDeliverable,
@@ -76,17 +89,31 @@ function deliverableKindToLibraryType(kind: CampaignDeliverableKind): LibraryIte
   return 'copy';
 }
 
+function slugifyBusinessName(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'campaign'
+  );
+}
+
 export function PackageView({
   packages,
   activePackageId,
   businessProfile,
+  pkgGenerating = false,
+  pkgProgressLabel = null,
   regeneratingDeliverableId = null,
   onSelectPackage,
   onNewPackage,
   onNewWinterPackage,
+  onRetryFailed,
   onToggleChecklistTask,
   onToggleDeliverableApprove,
   onRegenerateDeliverable,
+  onCancelRegenerate,
+  onUndoDeliverable,
   onSaveDeliverableToLibrary,
   onAskJenniferRevise,
   onDeletePackage,
@@ -97,6 +124,8 @@ export function PackageView({
   const [deleteTarget, setDeleteTarget] = useState<CampaignPackage | null>(null);
   const [tweakOpenId, setTweakOpenId] = useState<string | null>(null);
   const [tweakNote, setTweakNote] = useState('');
+  const [overrideOpenId, setOverrideOpenId] = useState<string | null>(null);
+  const [overrideReasonInput, setOverrideReasonInput] = useState('');
 
   const activePkg = useMemo(
     () => packages.find((p) => p.id === activePackageId) ?? packages[0] ?? null,
@@ -106,6 +135,11 @@ export function PackageView({
   const calItems = useMemo(
     () => (activePkg ? extractCalendarItems(activePkg.deliverables) : []),
     [activePkg]
+  );
+
+  const videoPromptPack = useMemo(
+    () => (activePkg ? buildVideoPromptPack(activePkg, businessProfile) : null),
+    [activePkg, businessProfile]
   );
 
   const groupedChecklist = useMemo(() => {
@@ -165,6 +199,32 @@ export function PackageView({
   const totalCount = activePkg.checklist.length;
   const progressPct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
 
+  const failedOrPendingCount = activePkg.deliverables.filter(
+    (d) => d.step === 'failed' || d.step === 'pending'
+  ).length;
+  const hasUnresolvedErrors = activePkg.deliverables.some(
+    (d) =>
+      d.step !== 'failed' &&
+      d.step !== 'pending' &&
+      d.step !== 'running' &&
+      d.lintIssues.some((i) => i.severity === 'error') &&
+      !d.overrideReason?.trim()
+  );
+
+  const runLogStats = activePkg.runLog?.length
+    ? {
+        steps: activePkg.runLog.length,
+        attempts: activePkg.runLog.reduce((s, r) => s + r.attempts, 0),
+        firstPassCount: activePkg.runLog.filter((r) => r.firstPassValid).length,
+        durationMs: activePkg.runLog.reduce((s, r) => s + r.durationMs, 0),
+        tokens: activePkg.runLog.reduce(
+          (s, r) => s + (r.promptTokens ?? 0) + (r.completionTokens ?? 0),
+          0
+        ),
+        model: activePkg.runLog[0]?.model,
+      }
+    : null;
+
   return (
     <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
       {/* Saved Packages List */}
@@ -198,7 +258,14 @@ export function PackageView({
                     : 'bg-[var(--surface-muted)] border-[var(--border)] hover:border-[var(--border-strong)]'
                 }`}
               >
-                <div className="text-sm font-medium text-[var(--text)] truncate">{pkg.name}</div>
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="text-sm font-medium text-[var(--text)] truncate">{pkg.name}</div>
+                  {pkg.status !== 'ready' && pkg.status !== 'draft' && pkg.status !== 'delivered' && (
+                    <span className="text-[10px] font-mono-tabular uppercase px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--tangerine)] shrink-0">
+                      {pkg.status}
+                    </span>
+                  )}
+                </div>
                 <div className="mt-1 text-[11px] font-mono-tabular text-[var(--text-faint)]">
                   {pkg.intake.dateWindow} · {pkgDone}/{pkg.checklist.length} done
                 </div>
@@ -215,9 +282,18 @@ export function PackageView({
           <div className="space-y-3 pb-5 border-b border-[var(--border)]">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
-                <h1 className="text-2xl sm:text-[28px] font-light tracking-[-0.02em] text-[var(--text)]">
-                  {activePkg.name}
-                </h1>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-2xl sm:text-[28px] font-light tracking-[-0.02em] text-[var(--text)]">
+                    {activePkg.name}
+                  </h1>
+                  {(activePkg.status === 'partial' ||
+                    activePkg.status === 'failed' ||
+                    activePkg.status === 'generating') && (
+                    <span className="text-[11px] font-mono-tabular uppercase px-2 py-0.5 rounded-full bg-[var(--surface-muted)] border border-[var(--border)] text-[var(--tangerine)]">
+                      {activePkg.status}
+                    </span>
+                  )}
+                </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-tabular text-[var(--text-muted)]">
                   <span>{activePkg.intake.dateWindow}</span>
                   <span aria-hidden="true">·</span>
@@ -233,29 +309,61 @@ export function PackageView({
                 {activePkg.lintSummary.passed ? (
                   <span className="inline-flex items-center gap-1.5 text-[var(--success)]">
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Verified against your honesty rules</span>
+                    <span>
+                      Verified
+                      {activePkg.lintSummary.warningCount > 0
+                        ? ` (${activePkg.lintSummary.warningCount} advisory note${
+                            activePkg.lintSummary.warningCount > 1 ? 's' : ''
+                          })`
+                        : ''}
+                    </span>
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 text-[var(--danger)]">
                     <AlertTriangle className="w-4 h-4" />
                     <span>
-                      {activePkg.lintSummary.errorCount} item(s) need review
+                      {activePkg.lintSummary.errorCount} error(s) need review
                     </span>
                   </span>
                 )}
               </div>
             </div>
 
+            {pkgGenerating && pkgProgressLabel && (
+              <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] font-mono-tabular">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--tangerine)]" />
+                <span>{pkgProgressLabel}</span>
+              </div>
+            )}
+
             {/* Delivery Actions */}
             <div className="flex flex-wrap items-center gap-2 pt-1">
+              {failedOrPendingCount > 0 && (
+                <button
+                  type="button"
+                  disabled={pkgGenerating}
+                  onClick={() => onRetryFailed(activePkg.id)}
+                  className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full bg-[var(--tangerine)] text-[#181817] shadow-[var(--shadow)] disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-4 h-4 ${pkgGenerating ? 'animate-spin' : ''}`} />
+                  <span>Retry failed ({failedOrPendingCount})</span>
+                </button>
+              )}
+
               <button
                 type="button"
+                disabled={hasUnresolvedErrors}
+                title={
+                  hasUnresolvedErrors
+                    ? 'Resolve or override error-level honesty checks before downloading the full ZIP'
+                    : undefined
+                }
                 onClick={() => {
                   const zip = buildCompletePackageZip(activePkg, businessProfile);
                   triggerBlobDownload(zip.filename, new Uint8Array(zip.bytes), 'application/zip');
                   onNotify(`Downloaded ${zip.filename}.`, 'success');
                 }}
-                className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full bg-[var(--lime)] hover:bg-[var(--lime-hover)] text-[#181817] shadow-[var(--shadow)]"
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full bg-[var(--lime)] hover:bg-[var(--lime-hover)] text-[#181817] shadow-[var(--shadow)] disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Archive className="w-4 h-4" />
                 <span>Download Complete Package (.zip)</span>
@@ -283,13 +391,37 @@ export function PackageView({
                   type="button"
                   onClick={() => {
                     const ics = calendarToICS(calItems, activePkg.name);
-                    triggerBlobDownload('hedetangen-campaign.ics', ics, 'text/calendar;charset=utf-8');
+                    triggerBlobDownload(
+                      `${slugifyBusinessName(businessProfile.businessName)}-campaign.ics`,
+                      ics,
+                      'text/calendar;charset=utf-8'
+                    );
                     onNotify('Downloaded calendar (.ics).', 'success');
                   }}
                   className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-full glass-surface border border-[var(--border)] text-[var(--text)] hover:border-[var(--border-strong)]"
                 >
                   <Calendar className="w-3.5 h-3.5" />
                   <span>Calendar (.ics)</span>
+                </button>
+              )}
+
+              {videoPromptPack && (
+                <button
+                  type="button"
+                  onClick={() => handleCopy('video-pack', videoPromptPack)}
+                  className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-full glass-surface border border-[var(--border)] text-[var(--text)] hover:border-[var(--border-strong)]"
+                >
+                  {copiedId === 'video-pack' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[var(--success)]" />
+                      <span>Copied Prompts</span>
+                    </>
+                  ) : (
+                    <>
+                      <Film className="w-3.5 h-3.5" />
+                      <span>Video Prompt Pack</span>
+                    </>
+                  )}
                 </button>
               )}
 
@@ -312,13 +444,20 @@ export function PackageView({
                 <span>Delete</span>
               </button>
             </div>
+
+            {hasUnresolvedErrors && (
+              <p className="text-xs text-[var(--danger)]">
+                Complete ZIP export is paused until error-level honesty items below are fixed,
+                regenerated, or explicitly approved with an override reason.
+              </p>
+            )}
           </div>
 
-          {/* Strategy Summary */}
+          {/* Strategy Summary & Spine */}
           <section className="p-5 rounded-[22px] glass-surface border border-[var(--border)] shadow-[var(--shadow)] space-y-4">
             <div className="space-y-1">
               <div className="text-xs font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                Strategy
+                Strategy &amp; Campaign Spine
               </div>
               <h2 className="text-lg font-medium text-[var(--text)]">
                 {activePkg.strategy.headline}
@@ -327,6 +466,37 @@ export function PackageView({
                 {activePkg.strategy.positioning}
               </p>
             </div>
+
+            {(activePkg.strategy.primaryOffer ||
+              activePkg.strategy.primaryCta ||
+              activePkg.strategy.messagePillars?.length) && (
+              <div className="p-3.5 rounded-[16px] bg-[var(--surface-muted)] border border-[var(--border)] grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                {activePkg.strategy.primaryOffer && (
+                  <div>
+                    <span className="font-semibold text-[var(--text)]">Primary Offer: </span>
+                    <span className="text-[var(--text-muted)]">
+                      {activePkg.strategy.primaryOffer}
+                    </span>
+                  </div>
+                )}
+                {activePkg.strategy.primaryCta && (
+                  <div>
+                    <span className="font-semibold text-[var(--text)]">Primary CTA: </span>
+                    <span className="text-[var(--text-muted)]">
+                      {activePkg.strategy.primaryCta}
+                    </span>
+                  </div>
+                )}
+                {activePkg.strategy.messagePillars?.length ? (
+                  <div className="sm:col-span-2">
+                    <span className="font-semibold text-[var(--text)]">Message Pillars: </span>
+                    <span className="text-[var(--text-muted)]">
+                      {activePkg.strategy.messagePillars.join(' · ')}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-[var(--border)]">
               <div className="space-y-2">
@@ -365,6 +535,18 @@ export function PackageView({
                 )}
               </div>
             </div>
+
+            {runLogStats && (
+              <div className="pt-3 border-t border-[var(--border)] flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono-tabular text-[var(--text-faint)]">
+                <span>Run telemetry: {runLogStats.model}</span>
+                <span>
+                  {runLogStats.firstPassCount}/{runLogStats.steps} first-pass valid
+                </span>
+                <span>{runLogStats.attempts} calls</span>
+                <span>{(runLogStats.durationMs / 1000).toFixed(1)}s</span>
+                {runLogStats.tokens > 0 && <span>{runLogStats.tokens} tokens</span>}
+              </div>
+            )}
           </section>
 
           {/* Phased Action Checklist */}
@@ -426,12 +608,29 @@ export function PackageView({
             {activePkg.deliverables.map((d) => {
               const isRegeneratingThis = regeneratingDeliverableId === d.id;
               const isTweakingThis = tweakOpenId === d.id;
+              const isOverrideOpen = overrideOpenId === d.id;
+              const errorIssues = d.lintIssues.filter((i) => i.severity === 'error');
+              const warningIssues = d.lintIssues.filter((i) => i.severity !== 'error');
+              const hasErrors = errorIssues.length > 0;
+              const isStepPendingOrFailed =
+                d.step === 'pending' || d.step === 'running' || d.step === 'failed';
+
               const calRows =
                 d.kind === 'calendar' &&
                 d.structured &&
                 typeof d.structured === 'object' &&
                 Array.isArray((d.structured as { items?: unknown[] }).items)
-                  ? ((d.structured as { items: Array<{ date: string; channel: string; item: string; notes: string; cta?: string }> }).items)
+                  ? ((
+                      d.structured as {
+                        items: Array<{
+                          date: string;
+                          channel: string;
+                          item: string;
+                          notes: string;
+                          cta?: string;
+                        }>;
+                      }
+                    ).items)
                   : null;
 
               return (
@@ -441,84 +640,187 @@ export function PackageView({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--border)]">
                     <div>
-                      <h3 className="text-base font-medium text-[var(--text)]">{d.title}</h3>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-base font-medium text-[var(--text)]">{d.title}</h3>
+                        {d.step === 'running' && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-mono-tabular text-[var(--tangerine)]">
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>Generating…</span>
+                          </span>
+                        )}
+                        {d.step === 'pending' && (
+                          <span className="text-[11px] font-mono-tabular text-[var(--text-faint)]">
+                            Queued
+                          </span>
+                        )}
+                        {d.step === 'failed' && (
+                          <span className="text-[11px] font-mono-tabular text-[var(--danger)]">
+                            Failed
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] font-mono-tabular text-[var(--text-muted)] mt-0.5">
-                        {d.status === 'approved' ? 'Approved' : 'Draft'}
+                        {d.status === 'approved'
+                          ? d.overrideReason
+                            ? `Approved (override: ${d.overrideReason})`
+                            : 'Approved'
+                          : 'Draft'}
                         {d.repaired ? ' · Adjusted to match your rules' : ''}
-                        {d.lintIssues.length === 0
-                          ? ' · Honesty rules verified'
-                          : ` · ${d.lintIssues.length} note(s) to check`}
+                        {!isStepPendingOrFailed &&
+                          (d.lintIssues.length === 0
+                            ? ' · Honesty rules verified'
+                            : ` · ${errorIssues.length} error(s), ${warningIssues.length} advisory note(s)`)}
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onToggleDeliverableApprove(activePkg.id, d.id)}
-                        className={`min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold rounded-full border transition-colors ${
-                          d.status === 'approved'
-                            ? 'bg-[var(--lime)] border-transparent text-[#181817]'
-                            : 'border-[var(--border)] text-[var(--text)] hover:border-[var(--border-strong)]'
-                        }`}
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>{d.status === 'approved' ? 'Approved' : 'Approve'}</span>
-                      </button>
+                      {!isStepPendingOrFailed && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={d.status !== 'approved' && hasErrors}
+                            title={
+                              d.status !== 'approved' && hasErrors
+                                ? 'Resolve error-level honesty items first or use Approve anyway'
+                                : undefined
+                            }
+                            onClick={() => onToggleDeliverableApprove(activePkg.id, d.id)}
+                            className={`min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold rounded-full border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                              d.status === 'approved'
+                                ? 'bg-[var(--lime)] border-transparent text-[#181817]'
+                                : 'border-[var(--border)] text-[var(--text)] hover:border-[var(--border-strong)]'
+                            }`}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{d.status === 'approved' ? 'Approved' : 'Approve'}</span>
+                          </button>
 
-                      <button
-                        type="button"
-                        disabled={Boolean(regeneratingDeliverableId)}
-                        onClick={() => {
-                          if (isTweakingThis) {
-                            setTweakOpenId(null);
-                            setTweakNote('');
-                          } else {
-                            setTweakOpenId(d.id);
-                            setTweakNote('');
-                          }
-                        }}
-                        className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-full border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${isRegeneratingThis ? 'animate-spin' : ''}`}
-                        />
-                        <span>{isRegeneratingThis ? 'Updating…' : 'Tweak'}</span>
-                      </button>
+                          {d.status !== 'approved' && hasErrors && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOverrideOpenId(isOverrideOpen ? null : d.id);
+                                setOverrideReasonInput('');
+                              }}
+                              className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-full border border-[var(--danger)] text-[var(--danger)]"
+                            >
+                              <span>Approve anyway</span>
+                            </button>
+                          )}
+                        </>
+                      )}
 
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(d.id, d.markdown)}
-                        className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-full border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
-                      >
-                        {copiedId === d.id ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-[var(--success)]" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy</span>
-                          </>
-                        )}
-                      </button>
+                      {isRegeneratingThis ? (
+                        <button
+                          type="button"
+                          onClick={() => onCancelRegenerate(d.id)}
+                          className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold rounded-full bg-[var(--tangerine)] text-[#181817]"
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                          <span>Cancel</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={Boolean(regeneratingDeliverableId) || pkgGenerating}
+                          onClick={() => {
+                            if (isTweakingThis) {
+                              setTweakOpenId(null);
+                              setTweakNote('');
+                            } else {
+                              setTweakOpenId(d.id);
+                              setTweakNote('');
+                            }
+                          }}
+                          className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-full border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Tweak</span>
+                        </button>
+                      )}
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSaveDeliverableToLibrary(
-                            activePkg,
-                            d,
-                            deliverableKindToLibraryType(d.kind)
-                          )
-                        }
-                        className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-full border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
-                      >
-                        <Bookmark className="w-3.5 h-3.5" />
-                        <span>Save to Library</span>
-                      </button>
+                      {(d.history?.length ?? 0) > 0 && !isRegeneratingThis && (
+                        <button
+                          type="button"
+                          onClick={() => onUndoDeliverable(activePkg.id, d.id)}
+                          className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-full border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Undo</span>
+                        </button>
+                      )}
+
+                      {d.markdown && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(d.id, d.markdown)}
+                            className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-full border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                          >
+                            {copiedId === d.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-[var(--success)]" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSaveDeliverableToLibrary(
+                                activePkg,
+                                d,
+                                deliverableKindToLibraryType(d.kind)
+                              )
+                            }
+                            className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-full border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                          >
+                            <Bookmark className="w-3.5 h-3.5" />
+                            <span>Save to Library</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
+
+                  {isOverrideOpen && d.status !== 'approved' && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        await onToggleDeliverableApprove(
+                          activePkg.id,
+                          d.id,
+                          overrideReasonInput
+                        );
+                        setOverrideOpenId(null);
+                        setOverrideReasonInput('');
+                      }}
+                      className="p-3 rounded-[16px] bg-[var(--surface-muted)] border border-[var(--danger)] flex flex-col sm:flex-row gap-2"
+                    >
+                      <input
+                        type="text"
+                        required
+                        minLength={4}
+                        value={overrideReasonInput}
+                        onChange={(e) => setOverrideReasonInput(e.target.value)}
+                        placeholder="Required override reason (min 4 chars), e.g. Approved verified local reference"
+                        className="flex-1 min-h-[38px] px-3 py-1.5 text-xs rounded-[12px] bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:border-[var(--text)] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={overrideReasonInput.trim().length < 4}
+                        className="min-h-[38px] px-4 py-1.5 text-xs font-semibold rounded-full bg-[var(--danger)] text-white disabled:opacity-40 shrink-0"
+                      >
+                        Confirm Override
+                      </button>
+                    </form>
+                  )}
 
                   {isTweakingThis && (
                     <form
@@ -556,9 +858,41 @@ export function PackageView({
                     </form>
                   )}
 
-                  {d.lintIssues.length > 0 && (
+                  {d.step === 'failed' && d.error && (
+                    <div className="p-3 rounded-[14px] bg-[var(--surface-muted)] border border-[var(--danger)] text-xs text-[var(--text)] flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        <strong>{d.error.code}:</strong> {d.error.message}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={pkgGenerating}
+                        onClick={() => onRetryFailed(activePkg.id)}
+                        className="px-3 py-1 rounded-full bg-[var(--tangerine)] text-[#181817] font-semibold"
+                      >
+                        Retry failed
+                      </button>
+                    </div>
+                  )}
+
+                  {errorIssues.length > 0 && (
                     <div className="p-3 rounded-[14px] bg-[var(--surface-muted)] border border-[var(--danger)] text-xs text-[var(--text)] space-y-1">
-                      {d.lintIssues.map((issue, idx) => (
+                      <div className="font-semibold text-[var(--danger)]">
+                        Error-level Honesty Checks (must resolve or override)
+                      </div>
+                      {errorIssues.map((issue, idx) => (
+                        <div key={idx}>
+                          <strong>{issue.code}:</strong> {issue.message}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {warningIssues.length > 0 && (
+                    <div className="p-3 rounded-[14px] bg-[var(--surface-muted)] border border-[var(--tangerine)] text-xs text-[var(--text)] space-y-1">
+                      <div className="font-semibold text-[var(--tangerine)]">
+                        Advisory Notes (verify before publishing)
+                      </div>
+                      {warningIssues.map((issue, idx) => (
                         <div key={idx}>
                           <strong>{issue.code}:</strong> {issue.message}
                         </div>
@@ -596,8 +930,14 @@ export function PackageView({
                         </tbody>
                       </table>
                     </div>
-                  ) : (
+                  ) : d.markdown ? (
                     <SafeMarkdown content={d.markdown} />
+                  ) : (
+                    <p className="text-xs italic text-[var(--text-faint)]">
+                      {d.step === 'failed'
+                        ? 'This deliverable failed to build.'
+                        : 'Waiting for generation…'}
+                    </p>
                   )}
                 </article>
               );

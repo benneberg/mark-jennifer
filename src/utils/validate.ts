@@ -412,6 +412,10 @@ export const BUSINESS_PROFILE_SCHEMA: JsonSchemaNode = {
     verifiedPress: { type: 'array', items: { type: 'string', maxLength: 300 }, maxItems: 20 },
     voice: { type: 'string', maxLength: 600 },
     defaultChannels: { type: 'array', items: { type: 'string', maxLength: 80 }, maxItems: 12 },
+    defaultOffer: { type: 'string', maxLength: 240 },
+    budgetDefaults: { type: 'array', items: { type: 'string', maxLength: 120 }, maxItems: 10 },
+    seasonKeywords: { type: 'array', items: { type: 'string', maxLength: 60 }, maxItems: 20 },
+    doNotMention: { type: 'array', items: { type: 'string', maxLength: 80 }, maxItems: 40 },
     updatedAt: { type: 'string', format: 'date-time' },
   },
 };
@@ -434,12 +438,16 @@ export const CAMPAIGN_PACKAGE_SCHEMA: JsonSchemaNode = {
   properties: {
     id: { type: 'string', format: 'uuid' },
     name: { type: 'string', minLength: 1, maxLength: 160 },
-    status: { type: 'string', enum: ['draft', 'ready', 'delivered'] },
+    status: {
+      type: 'string',
+      enum: ['generating', 'ready', 'partial', 'failed', 'draft', 'delivered'],
+    },
     intake: { type: 'object' },
     strategy: { type: 'object' },
     checklist: { type: 'array', maxItems: 60 },
     deliverables: { type: 'array', maxItems: 20 },
     lintSummary: { type: 'object' },
+    runLog: { type: 'array', maxItems: 30 },
     sourceChatId: { type: 'string', format: 'uuid' },
     createdAt: { type: 'string', format: 'date-time' },
     updatedAt: { type: 'string', format: 'date-time' },

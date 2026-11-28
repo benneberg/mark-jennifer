@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import type { DebugEntry } from '../types';
+import type { CampaignRunStepLog, DebugEntry } from '../types';
 import { formatTime } from '../utils/dates';
 
 interface DebugDrawerProps {
@@ -9,11 +9,19 @@ interface DebugDrawerProps {
   onClear: () => void;
 }
 
+function isRunLogArray(details: unknown): details is { runLog: CampaignRunStepLog[] } {
+  return (
+    Boolean(details) &&
+    typeof details === 'object' &&
+    Array.isArray((details as { runLog?: unknown }).runLog)
+  );
+}
+
 export function DebugDrawer({ open, entries, onClose, onClear }: DebugDrawerProps) {
   if (!open) return null;
 
   return (
-    <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:w-[440px] z-40 rounded-[24px] glass-surface border border-[var(--border-strong)] shadow-[var(--shadow-md)] p-4 text-xs text-[var(--text)] max-h-[55vh] flex flex-col">
+    <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:w-[460px] z-40 rounded-[24px] glass-surface border border-[var(--border-strong)] shadow-[var(--shadow-md)] p-4 text-xs text-[var(--text)] max-h-[55vh] flex flex-col">
       <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border)]">
         <span className="font-semibold">Diagnostics (?debug=1)</span>
         <div className="flex items-center gap-2">
@@ -42,7 +50,7 @@ export function DebugDrawer({ open, entries, onClose, onClear }: DebugDrawerProp
           entries.map((entry) => (
             <div
               key={entry.id}
-              className="p-3 rounded-[16px] bg-[var(--surface-muted)] border border-[var(--border)] space-y-1"
+              className="p-3 rounded-[16px] bg-[var(--surface-muted)] border border-[var(--border)] space-y-1.5"
             >
               <div className="flex items-center justify-between gap-2 font-mono-tabular text-[11px] text-[var(--text-muted)]">
                 <span>{entry.type}</span>
@@ -55,6 +63,23 @@ export function DebugDrawer({ open, entries, onClose, onClear }: DebugDrawerProp
                   {entry.callCount !== undefined && entry.durationMs !== undefined ? ' · ' : ''}
                   {entry.durationMs !== undefined ? `Duration: ${entry.durationMs}ms` : ''}
                 </p>
+              )}
+              {isRunLogArray(entry.details) && entry.details.runLog.length > 0 && (
+                <div className="pt-1.5 mt-1 border-t border-[var(--border)] space-y-1 font-mono-tabular text-[10px] text-[var(--text-muted)]">
+                  {entry.details.runLog.map((step, idx) => (
+                    <div key={`${step.step}-${idx}`} className="flex items-center justify-between gap-2">
+                      <span>
+                        {step.step} · {step.status} · {step.attempts}x
+                        {step.firstPassValid ? ' (1st pass)' : ''}
+                      </span>
+                      <span>
+                        {step.durationMs}ms
+                        {step.completionTokens ? ` · ${step.completionTokens}tok` : ''}
+                        {step.lintCodes.length ? ` · [${step.lintCodes.join(',')}]` : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           ))

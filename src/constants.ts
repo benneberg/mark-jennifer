@@ -12,6 +12,7 @@ export const LS_KEYS = {
   LAST_MODEL_BY_PROVIDER: 'hedetangen.lastModelByProvider',
   ONBOARDED: 'hedetangen.onboarded',
   RAIL_PINNED: 'hedetangen.railPinned',
+  JSON_MODE_SUPPORT: 'hedetangen.jsonModeSupport',
 } as const;
 
 export const MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
