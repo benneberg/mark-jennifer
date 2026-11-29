@@ -50,6 +50,11 @@ export interface TurnResult {
   truncatedDelegates?: number;
   callCount: number;
   durationMs: number;
+  usage?: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+  };
   stopped?: boolean;
 }
 
@@ -275,6 +280,24 @@ export async function runJenniferTurn(params: {
   }
 
   let callCount = 0;
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let totalTokens = 0;
+  let hasUsage = false;
+  const recordUsage = (usage?: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+  }) => {
+    if (!usage) return;
+    hasUsage = true;
+    promptTokens += usage.promptTokens ?? 0;
+    completionTokens += usage.completionTokens ?? 0;
+    totalTokens += usage.totalTokens ?? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0);
+  };
+  const currentUsage = () =>
+    hasUsage ? { promptTokens, completionTokens, totalTokens } : undefined;
+
   const trimmedHistory = trimChatHistory(history);
   const expertHistory = trimExpertHistory(history);
   const deterministicPatch = extractDeterministicFacts(userMessage, referencePhoto, resolvedProfile);
@@ -315,6 +338,7 @@ export async function runJenniferTurn(params: {
       onRetryWait: (waitMs) =>
         callbacks.onStatus(`Rate-limit pause — resuming in ${Math.ceil(waitMs / 1000)}s…`),
     });
+    recordUsage(directRes.usage);
 
     const content = directRes.content.trim();
     if (!content) {
@@ -332,6 +356,7 @@ export async function runJenniferTurn(params: {
       updatedFacts: prePlanFacts,
       callCount,
       durationMs: Math.round(performance.now() - startTime),
+      ...(currentUsage() ? { usage: currentUsage() } : {}),
     };
   };
 
@@ -376,6 +401,7 @@ export async function runJenniferTurn(params: {
       onRetryWait: (waitMs) =>
         callbacks.onStatus(`Rate-limit pause — resuming in ${Math.ceil(waitMs / 1000)}s…`),
     });
+    recordUsage(firstPass.usage);
     firstPassContent = firstPass.content;
   } catch (err) {
     if (isAbortSignalError(err, signal)) throw err;
@@ -435,6 +461,7 @@ export async function runJenniferTurn(params: {
       updatedFacts,
       callCount,
       durationMs: Math.round(performance.now() - startTime),
+      ...(currentUsage() ? { usage: currentUsage() } : {}),
     };
   }
 
@@ -508,6 +535,7 @@ export async function runJenniferTurn(params: {
             `${expert.name}: rate-limit pause — resuming in ${Math.ceil(waitMs / 1000)}s…`
           ),
       });
+      recordUsage(expertResult.usage);
 
       if (expertResult.content.trim()) {
         expertOutputs.push({
@@ -599,6 +627,7 @@ export async function runJenniferTurn(params: {
       onRetryWait: (waitMs) =>
         callbacks.onStatus(`Rate-limit pause — finalizing in ${Math.ceil(waitMs / 1000)}s…`),
     });
+    recordUsage(synthesisResult.usage);
 
     const finalContent = synthesisResult.content.trim();
     if (!finalContent) {
@@ -614,6 +643,7 @@ export async function runJenniferTurn(params: {
           truncatedDelegates: plan.truncatedCount || undefined,
           callCount,
           durationMs: Math.round(performance.now() - startTime),
+          ...(currentUsage() ? { usage: currentUsage() } : {}),
         };
       }
     }
@@ -627,6 +657,7 @@ export async function runJenniferTurn(params: {
       truncatedDelegates: plan.truncatedCount || undefined,
       callCount,
       durationMs: Math.round(performance.now() - startTime),
+      ...(currentUsage() ? { usage: currentUsage() } : {}),
     };
   } catch (err) {
     if (isAbortSignalError(err, signal)) throw err;
@@ -646,6 +677,7 @@ export async function runJenniferTurn(params: {
         truncatedDelegates: plan.truncatedCount || undefined,
         callCount,
         durationMs: Math.round(performance.now() - startTime),
+        ...(currentUsage() ? { usage: currentUsage() } : {}),
       };
     }
     throw err;

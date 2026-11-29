@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  appendRunLog,
   generateCampaignPackage,
   generateSingleDeliverableModule,
   retryFailedDeliverables,
@@ -15,6 +16,7 @@ import type {
   CampaignDeliverableRevision,
   CampaignIntake,
   CampaignPackage,
+  CampaignRunStepLog,
   DebugEntry,
   Guardrails,
   PackageStatus,
@@ -66,6 +68,7 @@ export function useCampaigns({
   }, [packages]);
 
   const abortMapRef = useRef<Map<string, AbortController>>(new Map());
+  const updateQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
 
   const computeSummary = useCallback(
     (pkg: CampaignPackage, deliverables: CampaignDeliverable[]): CampaignPackage['lintSummary'] => {
@@ -107,23 +110,36 @@ export function useCampaigns({
   }, []);
 
   const updatePackage = useCallback(
-    async (
+    (
       pkgId: string,
       updater: (latest: CampaignPackage) => CampaignPackage
     ): Promise<CampaignPackage | null> => {
-      const current =
-        packagesRef.current.find((p) => p.id === pkgId) ??
-        (await idbGet<CampaignPackage>('packages', pkgId));
-      if (!current) return null;
+      const prevTask = updateQueueRef.current.get(pkgId) ?? Promise.resolve();
+      const nextTask = prevTask
+        .catch(() => undefined)
+        .then(async () => {
+          const current =
+            packagesRef.current.find((p) => p.id === pkgId) ??
+            (await idbGet<CampaignPackage>('packages', pkgId));
+          if (!current) return null;
 
-      const next = updater(current);
-      await savePackage(next);
-      setPackages((prev) => {
-        const mapped = prev.map((p) => (p.id === pkgId ? next : p));
-        packagesRef.current = mapped;
-        return mapped;
+          const next = updater(current);
+          await savePackage(next);
+          setPackages((prev) => {
+            const mapped = prev.map((p) => (p.id === pkgId ? next : p));
+            packagesRef.current = mapped;
+            return mapped;
+          });
+          return next;
+        });
+
+      updateQueueRef.current.set(pkgId, nextTask);
+      nextTask.finally(() => {
+        if (updateQueueRef.current.get(pkgId) === nextTask) {
+          updateQueueRef.current.delete(pkgId);
+        }
       });
-      return next;
+      return nextTask;
     },
     []
   );
@@ -315,6 +331,7 @@ export function useCampaigns({
       abortMapRef.current.set(deliverable.id, controller);
       setRegeneratingDeliverableId(deliverable.id);
 
+      let latestStepLog: CampaignRunStepLog | null = null;
       try {
         const extraContext = [
           `Previous version to revise:\n${deliverable.markdown}`,
@@ -332,6 +349,9 @@ export function useCampaigns({
           strategy: latestSnapshot.strategy,
           extraContext,
           signal: controller.signal,
+          onStepComplete: (stepLog) => {
+            latestStepLog = stepLog;
+          },
         });
 
         await updatePackage(latestSnapshot.id, (freshPkg) => {
@@ -365,10 +385,23 @@ export function useCampaigns({
             deliverables: nextDeliverables,
             status: computeStatus(nextDeliverables),
             lintSummary: computeSummary(freshPkg, nextDeliverables),
+            ...(latestStepLog
+              ? { runLog: appendRunLog(freshPkg.runLog, latestStepLog) }
+              : {}),
             updatedAt: nowIso(),
           };
         });
 
+        if (latestStepLog) {
+          const logSnapshot: CampaignRunStepLog = latestStepLog;
+          addDebugEntry({
+            type: 'turn',
+            summary: `Regenerated deliverable (${deliverable.title})`,
+            callCount: logSnapshot.attempts,
+            durationMs: logSnapshot.durationMs,
+            details: { runLog: [logSnapshot] },
+          });
+        }
         pushToast(`Updated ${deliverable.title}.`, 'success');
       } catch (err) {
         const aborted =
@@ -376,10 +409,21 @@ export function useCampaigns({
         if (aborted) {
           pushToast(`Cancelled update for ${deliverable.title}.`, 'info');
         } else {
-          pushToast(
-            err instanceof Error ? err.message : 'Could not update deliverable.',
-            'danger'
-          );
+          const message = err instanceof Error ? err.message : 'Could not update deliverable.';
+          if (latestStepLog) {
+            const failLog: CampaignRunStepLog = latestStepLog;
+            await updatePackage(latestSnapshot.id, (freshPkg) => ({
+              ...freshPkg,
+              runLog: appendRunLog(freshPkg.runLog, failLog),
+              updatedAt: nowIso(),
+            })).catch(() => {});
+          }
+          addDebugEntry({
+            type: 'error',
+            summary: `Regenerate failed (${deliverable.title}): ${message}`,
+            ...(latestStepLog ? { details: { runLog: [latestStepLog] } } : {}),
+          });
+          pushToast(message, 'danger');
         }
       } finally {
         abortMapRef.current.delete(deliverable.id);
@@ -387,6 +431,7 @@ export function useCampaigns({
       }
     },
     [
+      addDebugEntry,
       businessProfile,
       computeSummary,
       guardrails,

@@ -23,6 +23,7 @@ import {
   CAMPAIGN_PACKAGE_SCHEMA,
   CHAT_SCHEMA,
   EXPERT_SCHEMA,
+  findForbiddenObjectKeys,
   GUARDRAILS_SCHEMA,
   LIBRARY_ITEM_SCHEMA,
   MESSAGE_SCHEMA,
@@ -122,6 +123,41 @@ export async function ensureSeedData(): Promise<{ skippedCount: number }> {
   for (const msg of allMessages) {
     if (msg.status === 'streaming') {
       await idbPut('messages', { ...msg, status: 'stopped' });
+    }
+  }
+
+  // Crash recovery: recover any CampaignPackage interrupted mid-build
+  const allPackages = await idbGetAll<CampaignPackage>('packages');
+  for (const pkg of allPackages) {
+    const hasInFlightDeliverable = Array.isArray(pkg.deliverables)
+      ? pkg.deliverables.some((d) => d.step === 'running' || d.step === 'pending')
+      : false;
+    if (pkg.status === 'generating' || hasInFlightDeliverable) {
+      const recoveredDeliverables = (pkg.deliverables ?? []).map((d) =>
+        d.step === 'running' || d.step === 'pending'
+          ? {
+              ...d,
+              step: 'failed' as const,
+              error: {
+                code: 'INTERRUPTED',
+                message: 'Build interrupted by page reload. Use Retry failed to resume.',
+              },
+            }
+          : d
+      );
+      const readyCount = recoveredDeliverables.filter(
+        (d) => d.step === 'ready' || d.step === undefined
+      ).length;
+      const failedCount = recoveredDeliverables.filter((d) => d.step === 'failed').length;
+      const recoveredStatus: CampaignPackage['status'] =
+        failedCount === 0 ? 'ready' : readyCount > 0 ? 'partial' : 'failed';
+
+      await idbPut('packages', {
+        ...pkg,
+        status: recoveredStatus,
+        deliverables: recoveredDeliverables,
+        updatedAt: nowIso(),
+      });
     }
   }
 
@@ -525,6 +561,7 @@ export interface ImportValidationResult {
     expertsCount: number;
     libraryCount: number;
     chatsCount: number;
+    packagesCount?: number;
     guardrailsChanged: boolean;
   };
   parsed?: ExportPackage;
@@ -546,17 +583,25 @@ export async function validateImportPackage(rawText: string): Promise<ImportVali
   const errors: string[] = [];
   const warnings: string[] = [];
 
+  // Security check: reject prototype-polluting keys anywhere in the payload
+  const forbiddenProtoPaths = findForbiddenObjectKeys(obj);
+  if (forbiddenProtoPaths.length > 0) {
+    errors.push(
+      `Security error: import payload contains forbidden key(s) at ${forbiddenProtoPaths.slice(0, 5).join(', ')}.`
+    );
+  }
+
   // Security check: reject payloads containing key fields
   const forbiddenKeys = ['keys', 'apiKey', 'apiKeys', 'crypto', 'masterKey', 'rememberKey'];
   for (const fk of forbiddenKeys) {
-    if (fk in obj) {
+    if (Object.prototype.hasOwnProperty.call(obj, fk)) {
       errors.push(`Security error: import payload cannot contain "${fk}".`);
     }
   }
   if (
     typeof obj.settings === 'object' &&
     obj.settings !== null &&
-    'rememberKey' in (obj.settings as Record<string, unknown>)
+    Object.prototype.hasOwnProperty.call(obj.settings, 'rememberKey')
   ) {
     errors.push('Security error: settings in import payload cannot contain "rememberKey".');
   }
@@ -616,6 +661,34 @@ export async function validateImportPackage(rawText: string): Promise<ImportVali
     res.errors.forEach((e) => errors.push(`Settings (${e.path}): ${e.message}`));
   }
 
+  if (obj.businessProfile !== undefined) {
+    const bpRes = validateSchema(obj.businessProfile, BUSINESS_PROFILE_SCHEMA, 'businessProfile', {
+      relaxAdditionalProperties: true,
+    });
+    bpRes.errors.forEach((e) => errors.push(`Business profile (${e.path}): ${e.message}`));
+    if (bpRes.strippedFields?.length) {
+      warnings.push('Ignored unrecognized fields in Business profile.');
+    }
+  }
+
+  if (obj.packages !== undefined) {
+    if (!Array.isArray(obj.packages)) {
+      errors.push('packages: must be an array when present.');
+    } else {
+      obj.packages.forEach((pkgEntry, idx) => {
+        const pRes = validateSchema(pkgEntry, CAMPAIGN_PACKAGE_SCHEMA, `packages[${idx}]`, {
+          relaxAdditionalProperties: true,
+        });
+        pRes.errors.forEach((e) =>
+          errors.push(`Campaign package #${idx + 1} (${e.path}): ${e.message}`)
+        );
+        if (pRes.strippedFields?.length) {
+          warnings.push(`Ignored unrecognized fields in Campaign package #${idx + 1}.`);
+        }
+      });
+    }
+  }
+
   if (obj.chats !== undefined) {
     if (!Array.isArray(obj.chats)) {
       errors.push('chats: must be an array when present.');
@@ -664,6 +737,7 @@ export async function validateImportPackage(rawText: string): Promise<ImportVali
       expertsCount: parsed.experts.length,
       libraryCount: parsed.library.length,
       chatsCount: parsed.chats?.length ?? 0,
+      packagesCount: parsed.packages?.length ?? 0,
       guardrailsChanged,
     },
   };

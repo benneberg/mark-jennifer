@@ -423,6 +423,9 @@ export async function runOpenAICompatibleChat(
   let fullContent = '';
   let finishReason: string | undefined;
   let resolvedModel = options.model;
+  let streamUsage:
+    | { promptTokens: number; completionTokens: number; totalTokens: number }
+    | undefined;
 
   const processLine = (rawLine: string) => {
     const line = rawLine.trim();
@@ -433,6 +436,7 @@ export async function runOpenAICompatibleChat(
     let chunk: {
       model?: string;
       error?: { message?: string; code?: number | string };
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
       choices?: Array<{
         delta?: { content?: string; reasoning?: string; reasoning_content?: string };
         message?: { content?: string };
@@ -454,6 +458,12 @@ export async function runOpenAICompatibleChat(
     }
 
     if (chunk.model) resolvedModel = chunk.model;
+    if (chunk.usage) {
+      const promptTokens = chunk.usage.prompt_tokens ?? 0;
+      const completionTokens = chunk.usage.completion_tokens ?? 0;
+      const totalTokens = chunk.usage.total_tokens ?? promptTokens + completionTokens;
+      streamUsage = { promptTokens, completionTokens, totalTokens };
+    }
     const choice = chunk.choices?.[0];
     const deltaText =
       extractTextContent(choice?.delta?.content) ||
@@ -558,5 +568,6 @@ export async function runOpenAICompatibleChat(
     content: fullContent,
     model: resolvedModel,
     finishReason,
+    ...(streamUsage ? { usage: streamUsage } : {}),
   };
 }

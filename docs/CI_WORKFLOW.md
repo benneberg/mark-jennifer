@@ -1,77 +1,42 @@
-# Proposed CI workflow update
+# CI/CD Workflow — GitHub Pages & Quality Gates
 
-`.github/workflows/deploy.yml` could not be updated in the branch that shipped
-the hardening work, because the GitHub App token used for that push lacks the
-`workflows` permission (`refusing to allow a GitHub App to create or update
-workflow .github/workflows/deploy.yml without workflows permission`).
+The active workflow in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) runs on every push to `main`, every pull request targeting `main`, and manual `workflow_dispatch`.
 
-Nothing is broken: the existing workflow already runs `npm ci` when a
-`package-lock.json` is present (it now is), and `npm run lint` / `npm test`
-still exist, so the new 36-test suite runs in CI as-is.
+## Pipeline Stages
 
-Apply the changes below by hand (or from a token with `workflow` scope) to get
-the remaining benefits: dependency caching, Node version from `.nvmrc`, an
-explicit CSP assertion, and no duplicated install/build between jobs.
+### 1. `validate` (Validate, Audit & Test)
 
-```yaml
-name: Validate, Build, and Deploy to GitHub Pages
+Runs on `ubuntu-latest` with Node.js (pinned via `.nvmrc`) and Bun (`bun.lock` cached via `actions/cache@v4`):
 
-on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
+1. `bun install --frozen-lockfile` — reproducible dependency install pinned to `bun.lock`.
+2. `bun audit` — verifies zero known security advisories in installed packages.
+3. JSON Schema parse check — validates all files in `schemas/*.json`.
+4. `npm run typecheck` — strict TypeScript check (`tsc --noEmit`).
+5. `npm test` — runs the full `node:test` suite via `tsx --test`.
+6. `npm run eval -- --mock` — runs the structured campaign package & honesty-lint evaluation harness offline.
+7. `npm run build` + CSP check — builds the production Vite bundle and asserts that `dist/index.html` includes `<meta http-equiv="Content-Security-Policy">`.
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+### 2. `build` (Build GitHub Pages Artifact)
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
+Runs after `validate` on non-PR events (`push` to `main` or `workflow_dispatch`):
 
-jobs:
-  validate:
-    name: Validate & Test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --legacy-peer-deps
-      - name: Validate JSON schemas parse
-        run: |
-          node -e '
-            const fs = require("fs");
-            const path = require("path");
-            for (const file of fs.readdirSync("schemas")) {
-              if (!file.endsWith(".json")) continue;
-              JSON.parse(fs.readFileSync(path.join("schemas", file), "utf8"));
-            }
-          '
-      - name: TypeScript check (strict)
-        run: npm run typecheck
-      - name: Unit tests
-        run: npm test
-      - name: Verify production build
-        run: npm run build
-      - name: Verify the built bundle ships a CSP
-        run: grep -q 'http-equiv="Content-Security-Policy"' dist/index.html
+1. Resolves repository subpath with `actions/configure-pages@v5`.
+2. Builds the bundle with `VITE_BASE_PATH=${{ steps.pages.outputs.base_path }}`.
+3. Asserts CSP presence in `dist/index.html` and copies `dist/index.html` to `dist/404.html` for SPA fallback routing.
+4. Uploads `./dist` via `actions/upload-pages-artifact@v4`.
 
-  # build/deploy jobs: same as today, but replace the two setup-node/install
-  # blocks with the cached versions above.
+### 3. `deploy` (Deploy to GitHub Pages)
+
+Publishes the uploaded artifact to the `github-pages` environment using `actions/deploy-pages@v4` with least-privilege permissions (`contents: read`, `pages: write`, `id-token: write`).
+
+## Local Equivalent
+
+Run the full pre-push gate locally with:
+
+```bash
+bun audit
+npm run typecheck
+npm test
+npm run eval -- --mock
+VITE_BASE_PATH=/mark-jennifer/ npm run build
 ```
-
-Why each change matters:
-
-| Change | Reason |
-| :--- | :--- |
-| `node-version-file: .nvmrc` | CI, README and local dev stop drifting apart. |
-| `cache: npm` | Cuts ~20s per job and stops hammering the registry. |
-| `npm ci` (lockfile committed) | Reproducible builds; `^` ranges can no longer change a green deploy into a red one overnight. |
-| CSP assertion | The policy is injected at build time by `vite.config.ts`; this makes a silent regression impossible. |
-| Single install/build | `validate` and `build` currently install and build twice for every push. |

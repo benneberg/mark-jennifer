@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   validate:
-    name: Validate & Test
+    name: Validate, Audit & Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -29,15 +29,24 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
 
-      - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps
-          else
-            npm install --legacy-peer-deps --no-audit --no-fund
-          fi
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Security dependency audit
+        run: bun audit
 
       - name: Validate JSON schemas
         run: |
@@ -51,14 +60,19 @@ jobs:
             console.log("All schemas are valid JSON.");
           '
 
-      - name: TypeScript check
-        run: npm run lint
+      - name: TypeScript check (strict)
+        run: npm run typecheck
 
       - name: Run unit tests
         run: npm test
 
-      - name: Verify production build
-        run: npm run build
+      - name: Run offline campaign engine eval
+        run: npm run eval -- --mock
+
+      - name: Verify production build & CSP
+        run: |
+          npm run build
+          grep -q 'http-equiv="Content-Security-Policy"' dist/index.html
 
   build:
     name: Build GitHub Pages Artifact
@@ -72,15 +86,21 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
 
-      - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps
-          else
-            npm install --legacy-peer-deps --no-audit --no-fund
-          fi
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
 
       - name: Configure GitHub Pages
         id: pages
@@ -91,8 +111,9 @@ jobs:
           VITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: npm run build
 
-      - name: Add SPA 404 fallback and inspect dist
+      - name: Verify CSP, create SPA 404 fallback, and inspect dist
         run: |
+          grep -q 'http-equiv="Content-Security-Policy"' dist/index.html
           cp dist/index.html dist/404.html
           ls -la ./dist
 

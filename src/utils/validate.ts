@@ -79,6 +79,29 @@ function checkFormat(value: string, format: 'uuid' | 'date-time' | 'uri'): strin
   return null;
 }
 
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function findForbiddenObjectKeys(value: unknown, path = '$'): string[] {
+  const hits: string[] = [];
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => {
+      hits.push(...findForbiddenObjectKeys(item, `${path}[${index}]`));
+    });
+    return hits;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const record = value as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      if (FORBIDDEN_OBJECT_KEYS.has(key)) {
+        hits.push(`${path}.${key}`);
+      } else {
+        hits.push(...findForbiddenObjectKeys(record[key], `${path}.${key}`));
+      }
+    }
+  }
+  return hits;
+}
+
 /**
  * @remarks
  * Unknown properties are *deleted* from `value` when `relaxAdditionalProperties`
@@ -180,6 +203,12 @@ export function validateSchema(
         const res = validateSchema(item, schema.items!, `${path}[${index}]`, childOptions);
         errors.push(...res.errors);
       });
+    } else {
+      value.forEach((item, index) => {
+        for (const badPath of findForbiddenObjectKeys(item, `${path}[${index}]`)) {
+          errors.push({ path: badPath, message: 'forbidden prototype key is not allowed' });
+        }
+      });
     }
   }
 
@@ -187,14 +216,23 @@ export function validateSchema(
     const record = value as Record<string, unknown>;
     if (schema.required) {
       for (const reqKey of schema.required) {
-        if (record[reqKey] === undefined) {
+        if (
+          !Object.prototype.hasOwnProperty.call(record, reqKey) ||
+          record[reqKey] === undefined
+        ) {
           errors.push({ path: `${path}.${reqKey}`, message: 'is required' });
         }
       }
     }
     if (schema.properties) {
       for (const [key, propVal] of Object.entries(record)) {
-        const propSchema = schema.properties[key];
+        if (FORBIDDEN_OBJECT_KEYS.has(key)) {
+          errors.push({ path: `${path}.${key}`, message: 'forbidden prototype key is not allowed' });
+          continue;
+        }
+        const propSchema = Object.prototype.hasOwnProperty.call(schema.properties, key)
+          ? schema.properties[key]
+          : undefined;
         if (propSchema) {
           if (propVal !== undefined) {
             const res = validateSchema(propVal, propSchema, `${path}.${key}`, childOptions);
@@ -207,7 +245,15 @@ export function validateSchema(
           } else {
             errors.push({ path: `${path}.${key}`, message: 'unknown property is not allowed' });
           }
+        } else if (propVal !== undefined) {
+          for (const badPath of findForbiddenObjectKeys(propVal, `${path}.${key}`)) {
+            errors.push({ path: badPath, message: 'forbidden prototype key is not allowed' });
+          }
         }
+      }
+    } else {
+      for (const badPath of findForbiddenObjectKeys(record, path)) {
+        errors.push({ path: badPath, message: 'forbidden prototype key is not allowed' });
       }
     }
   }

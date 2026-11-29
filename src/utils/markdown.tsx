@@ -1,8 +1,11 @@
 import React from 'react';
 
 function isSafeUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('//')) return false;
+  if (!/^(https?:|mailto:)/i.test(trimmed)) return false;
   try {
-    const parsed = new URL(raw.trim(), 'https://hedetangen.invalid');
+    const parsed = new URL(trimmed);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:';
   } catch {
     return false;

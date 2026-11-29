@@ -6,8 +6,9 @@ Companion documents: PRD.md v1.0, SCHEMAS.md v1.0, PROMPTS.md, UI_SPEC.md
 Deployment target: Static files on GitHub Pages
 
 > **How to read this document.** This is the design intent captured before the
-> build. The shipped app is React 19 + Vite + TypeScript (`src/`), not the
-> vanilla-ES/no-bundler layout described below. Known divergences:
+> build. For the shipped **React 19 + TypeScript + Vite** codebase architecture,
+> see **[`docs/TECHNICAL_GUIDE.md`](./TECHNICAL_GUIDE.md)**. Known historical
+> divergences below:
 >
 > - §2/§3: framework and file layout. Real code lives in `src/**/*.ts(x)`; the
 >   `.js` paths below are historical.
@@ -18,9 +19,9 @@ Deployment target: Static files on GitHub Pages
 > - §10 CSP: implemented as a build-time `<meta>` injection in `vite.config.ts`
 >   so `npm run dev` keeps working; the policy now also allows the Google Fonts
 >   hosts that the shell actually loads.
-> - Migrations: `runMigrations` in `src/storage/db.ts` only defines v1. Bump
->   `DB_VERSION` and add a migration branch before changing any stored shape,
->   because loaders reject unknown properties rather than migrating them.
+> - Migrations: `runMigrations` in `src/storage/db.ts` defines v1 and v2
+>   (adding the `packages` store for Campaign Packages). Bump `DB_VERSION` and
+>   add a migration branch before changing any stored shape.
 > - Offline path: Demo Mode uses an explicit `stage` hint passed through
 >   `ChatRequestOptions` instead of sniffing prompt tags.
 

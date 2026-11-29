@@ -1,35 +1,45 @@
 # Hedetangen AI Marketing Studio (Mark & Jennifer)
 
-A client-side, mobile-first AI marketing workspace built for **Hedetangen** (with customizable Business Profile for small and medium sized businesses) — a family-run eco-tourism sanctuary in Värmland, Sweden offering off-grid glamping in a floating AuroraHut on a private island, paired with wood-fired sauna and ice-bath experiences.
+[![Validate, Build, and Deploy to GitHub Pages](https://github.com/benneberg/mark-jennifer/actions/workflows/deploy.yml/badge.svg)](https://github.com/benneberg/mark-jennifer/actions/workflows/deploy.yml)
+[![GitHub Pages](https://img.shields.io/badge/demo-GitHub%20Pages-2ea44f?logo=githubpages&logoColor=white)](https://benneberg.github.io/mark-jennifer/)
+[![Unit Tests](https://img.shields.io/badge/tests-65%20passing-brightgreen)](#quality-gates--eval)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](package.json)
+[![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=000)](package.json)
+[![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)](vite.config.ts)
+[![Bun](https://img.shields.io/badge/Bun-frozen--lockfile-000000?logo=bun&logoColor=white)](bun.lock)
+[![Architecture](https://img.shields.io/badge/architecture-Client--Only%20BYOK-C96F3B)](SECURITY.md)
 
-All persistence, orchestration, and Brand DNA enforcement run directly in your browser with zero backend servers and zero telemetry.
+A client-side, mobile-first AI marketing workspace built for **Hedetangen** (with an editable **Business Profile** for small and medium hospitality/experience businesses) — a family-run eco-tourism sanctuary in Värmland, Sweden offering off-grid stays in a floating AuroraHut on a private island, paired with wood-fired sauna and ice-bath experiences.
 
-Live build: <https://benneberg.github.io/mark-jennifer/>
+All persistence, orchestration, schema validation, Honesty Lint rules, and Brand DNA enforcement run directly in your browser with zero backend servers and zero telemetry.
+
+Live deployment: **<https://benneberg.github.io/mark-jennifer/>**
 
 ---
 
 ## Key Capabilities
 
-- **Single Point of Contact (Jennifer)**: conversational marketing partner with two response modes (see below). In **Team** mode Jennifer plans, delegates to six built-in experts (`Copywriter`, `Marketing Strategist`, `Social Media Strategist`, `Business & Pricing Analyst`, `Visual Director`, `Researcher`), then synthesizes their drafts into one answer.
-- **Two response modes** (Settings → Response Mode):
-  - **Direct (default, 1 AI call)**: one streaming response that applies all specialist disciplines inline. Cheapest and fast, which matters on free tiers.
-  - **Team (3–5 calls)**: planner → specialist experts → synthesis. This is the full orchestration path described above. Demo Mode always runs Team mode so the whole pipeline can be inspected without an API key.
-- **Immutable Brand DNA Guardrails**: every AI call inherits the Brand DNA and the **Honesty Rule** (never invent or imply places, buildings, or amenities without a supplied reference; atmosphere-only visuals unless referenced). Editable attributes include a 5-snapshot undo history.
-- **Bring Your Own Key (BYOK) + local key storage**: supports **Groq**, **OpenRouter** (free models highlighted), **OpenAI**, plus an offline **Demo Mode** that works immediately without a key. Keys are AES-GCM 256 encrypted in IndexedDB with a non-extractable `CryptoKey`, or kept in session memory only.
-- **Guided Campaign Builder (Wizard)**: 3-step flow (*Objective & Audience → Channels & Formats → Brand Guardrails Review*) producing bilingual (SV/EN) campaign briefs and ad variants.
-- **Content Library**: save, search, tag, filter, copy, and export generated copy, campaigns, research briefs, and visual directions to JSON or Markdown.
-- **Expert Role Manager (CRUD)**: enable, disable, edit, create, or import/export specialist prompts with schema validation.
-- **Full Studio Portability**: export and import the entire workspace (experts, Brand DNA, library, settings, optional chat history) as a schema-validated JSON bundle — API keys are never exported, and an import is applied atomically.
+- **Structured Campaign Packages v2 (`Wizard` → `PackageView`)**: 4-step guided intake (*Goal & Offer → Channels & Budget → Schedule & Constraints → Deliverables*) that generates a typed `CampaignStrategy` spine followed by schema-validated deliverables (`social`, `email`, `ad`, `calendar`, `video`, `landing`, `research`) with targeted JSON repair retries, per-step retry/regeneration, execution checklists, and `.ics` / Markdown / `.zip` export.
+- **Studio Modules (`ModulesView`)**: Generate individual standalone deliverables (e.g., an email draft, ad set, or content calendar) without creating a full campaign package.
+- **Single Point of Contact (Jennifer) + Dual Response Modes**:
+  - **Direct Mode (default, 1 AI call)**: Streaming response applying specialist disciplines inline for speed and free-tier efficiency.
+  - **Team Mode (3–5 calls, and always used in Demo Mode)**: Planner → sequential specialist execution (`Copywriter`, `Marketing Strategist`, `Social Media Strategist`, `Business & Pricing Analyst`, `Visual Director`, `Researcher`) → streaming synthesis.
+- **Immutable Brand DNA & Honesty Lint v2**: Every turn and deliverable inherits the locked **Honesty Rule** (never invent buildings/structures without a reference photo; keep snow/ice/aurora conditional; no unapproved discounts or personal/medical copy hooks) plus deterministic post-generation linting (`src/campaign/honestyLint.ts`).
+- **Editable Business Profile & Expert CRUD**: Customize company facts, capacity, pricing anchor, offerings, verified press, and brand voice in IndexedDB (`meta.businessProfile`), and create/edit/toggle specialist prompts.
+- **Bring Your Own Key (BYOK) + Local Encryption + Demo Mode**: Supports **Groq**, **OpenRouter** (free models highlighted), **OpenAI**, and an offline **Demo Mode**. Keys are validated prior to persistence and stored AES-GCM 256 encrypted in IndexedDB with a non-extractable `CryptoKey` (or held in session memory only).
+- **Content Library & Full Studio Portability**: Save, tag, filter, search, and copy artifacts; export or import atomic, schema-validated JSON backups (API keys are never exported).
 
 ---
 
-## Security & Privacy Model (stated plainly)
+## Security & Privacy Model (Stated Plainly)
 
-- Keys never leave the device except as `Authorization` headers to the provider you selected. They are never rendered in the DOM and are excluded from exports.
-- Encryption at rest defends against casual inspection of IndexedDB. The non-extractable AES key lives in the **same origin**, so it does **not** defend against XSS, a malicious extension, or a compromised browser. That is an honest limitation, not a guarantee.
-- The app is built with a `Content-Security-Policy` (injected at build time by `vite.config.ts`) that restricts `script-src` to the app itself and `connect-src` to the three provider hosts.
-- The only third-party request is the two web fonts, loaded from Google Fonts. Nothing about your chats or keys is included in that request.
-- If a stored key can no longer be decrypted (browser storage cleared, secure context changed), the app says so and asks you to paste it again instead of failing every turn with "key rejected".
+- **Zero Server Storage**: Keys never leave your browser except as `Authorization` headers to your chosen provider (`api.groq.com`, `openrouter.ai`, `api.openai.com`).
+- **Honest Encryption Scope**: AES-GCM encryption in IndexedDB protects against casual storage inspection and backup leaks. Because the non-extractable `CryptoKey` resides in the same browser origin, it does **not** protect against XSS, malicious extensions, or a compromised browser (see [`SECURITY.md`](./SECURITY.md)).
+- **Hardened Boundaries**:
+  - Build-time `<meta http-equiv="Content-Security-Policy">` restricts scripts to `'self'` and outbound API requests to the three provider domains (plus Google Fonts CSS/woff2 for UI typography).
+  - `SafeMarkdown` parses to React nodes with strict `http:` / `https:` / `mailto:` link filtering (blocking `javascript:`, `data:`, `//` protocol-relative, and scheme-less links).
+  - `validateSchema()` rejects forbidden prototype keys (`__proto__`, `constructor`, `prototype`) and checks own properties across both storage and imports.
+  - Prompt builders XML-escape user-editable guardrails, expert metadata, machine prompts, and package titles.
 
 ---
 
@@ -37,21 +47,27 @@ Live build: <https://benneberg.github.io/mark-jennifer/>
 
 ```
 /
-├── index.html                  # App entry point & font setup
-├── docs/                       # Product & technical specs (see "Docs & design intent")
-├── schemas/                    # JSON Schema (draft-07 subset) definitions
-├── public/                     # Static files served as-is
-├── tests/                      # node:test suites (orchestration, storage, validation, providers, markdown)
+├── .github/workflows/deploy.yml   # CI/CD: Bun audit, schema check, typecheck, tests, eval, CSP build & Pages deploy
+├── docs/
+│   ├── TECHNICAL_GUIDE.md         # Authoritative developer guide for the React 19 + TypeScript codebase
+│   ├── AUDIT_REPORT.md            # Security, observability, reliability & feature-gap audit
+│   ├── CI_WORKFLOW.md             # CI/CD stage breakdown & local parity commands
+│   └── ...                        # Historical pre-build specs (PRD, ARCHITECTURE, SCHEMAS, PROMPTS, UI_SPEC)
+├── schemas/                       # Published JSON Schema definitions
+├── scripts/eval.ts                # Offline (--mock) & live Campaign Engine benchmark harness
+├── tests/                         # 8 node:test suites (65 unit tests via tsx + fake-indexeddb)
 └── src/
-    ├── App.tsx                 # Shell: chat lifecycle, streaming, panels, persistence
-    ├── constants.ts            # App version, storage keys, limits, privacy notice
-    ├── types.ts                # Core TypeScript domain types
-    ├── components/             # Mobile-first Scandinavian UI & drawers
-    ├── data/                   # Seed experts, Brand DNA v4, curated model metadata
-    ├── orchestration/          # Jennifer orchestrator loop, XML parser, prompt builders
-    ├── providers/              # Groq, OpenRouter, OpenAI, Mock + AIError taxonomy
-    ├── storage/                # IndexedDB wrapper, Web Crypto AES-GCM, validated CRUD
-    └── utils/                  # IDs, dates, JSON Schema validator, safe Markdown, downloads
+    ├── App.tsx                    # Root shell: workspace views, panels, shortcuts, crash boundary
+    ├── constants.ts               # DB_VERSION = 2, limits, timeouts, localStorage keys
+    ├── types.ts                   # Shared TypeScript interfaces
+    ├── campaign/                  # Structured Campaign Engine, Honesty Lint v2, schemas, presets, .ics/.zip export
+    ├── components/                # UI views & drawers (Chat, Wizard, PackageView, ModulesView, DebugDrawer, etc.)
+    ├── data/                      # Default Business Profile, seed experts, Brand DNA & model metadata
+    ├── hooks/                     # React hooks (useChat, useCampaigns)
+    ├── orchestration/             # Dual-mode Jennifer orchestrator, XML parser, context trimmer, prompt builders
+    ├── providers/                 # Groq, OpenRouter, OpenAI, Mock + normalized AIError taxonomy
+    ├── storage/                   # IndexedDB v2 wrapper & migrations, AES-GCM crypto, validated CRUD & import/export
+    └── utils/                     # JSON Schema validator, SafeMarkdown, dates, IDs, safe localStorage
 ```
 
 ---
@@ -60,42 +76,48 @@ Live build: <https://benneberg.github.io/mark-jennifer/>
 
 ### Prerequisites
 
-- Node.js 22 (see `.nvmrc`)
-- npm 10+
+- **Node.js 22** (see `.nvmrc`)
+- **Bun** (lockfile in `bun.lock`)
 
 ### Local Development
 
 ```bash
-npm ci
+bun install --frozen-lockfile
 npm run dev
 ```
 
 Open `http://localhost:3000`.
 
-> **Secure Context Note**: Web Crypto key encryption requires HTTPS or `localhost`. Testing from a phone over plain `http://<lan-ip>` will fall back to session-only keys.
+> **Secure Context Note**: Web Crypto key encryption requires HTTPS or `localhost`. Plain HTTP over a LAN IP automatically falls back to session-only memory keys.
 
-### Quality Gates
+### Quality Gates & Eval
 
 ```bash
-npm run typecheck   # tsc --noEmit, strict mode
-npm test            # node:test via tsx (36 tests)
-npm run build       # production bundle + CSP check in CI
-npm run check       # all three, in order
+bun audit                       # Dependency security audit (0 advisories)
+npm run typecheck               # Strict TypeScript check (tsc --noEmit)
+npm test                        # 65 unit tests across 8 suites (tsx --test)
+npm run eval -- --mock          # Offline golden winter campaign eval (5/5 first-pass)
+VITE_BASE_PATH=/mark-jennifer/ npm run build   # Production build + CSP <meta> injection
 ```
 
-### Try Without an API Key (Demo Mode)
+Run the evaluation harness against a live provider:
+
+```bash
+OPENROUTER_API_KEY=... EVAL_MODEL="meta-llama/llama-3.3-70b-instruct:free" npm run eval
+```
+
+---
+
+## Try Without an API Key (Demo Mode)
 
 1. Open the app and click **Try demo mode** on the welcome card (or open **Settings → Provider → Demo**).
-2. Send any prompt or tap a starter chip to see the full 3-step delegation: handoff, inline expert activity, Brand DNA check, and streaming synthesis.
+2. Try **Chat** (full 3-step Jennifer → Specialist → Synthesis delegation) or click **Campaign Wizard** to generate a full Campaign Package with Honesty Lint and `.ics`/`.md`/`.zip` exports offline.
 
-### Using Live Providers (Groq / OpenRouter / OpenAI)
+---
 
-1. Open **Settings** from the header.
-2. Choose your provider (**Groq** is recommended for fast free-tier testing).
-3. Paste your API key and click **Validate & load models**.
-4. Pick a model (free models are listed first with indicative rate-limit notes).
-5. Optional: switch **Response Mode** to **Team** to enable specialist delegation on live providers.
-6. Your key is encrypted in this browser's IndexedDB and is only transmitted directly to your selected provider's API endpoint.
+## Diagnostics (`?debug=1`)
+
+Append `?debug=1` to the URL or tap the version label in **Settings → About** 7 times to inspect per-turn AI call counts, token usage (`prompt/completion (total)`), request durations, Campaign Engine step logs, collapsible `parse_warn`/error details, and **Copy JSON** diagnostics export.
 
 ---
 
@@ -111,38 +133,10 @@ npm run check       # all three, in order
 
 ---
 
-## Debug Panel
+## Documentation
 
-Append `?debug=1` to the URL or tap the app version label in **Settings → About** 7 times to inspect per-turn AI call counts, request durations, XML delegation parse warnings, and recent normalized errors.
-
----
-
-## Building & Static Deployment (GitHub Pages)
-
-```bash
-npm run build
-```
-
-This generates static assets inside `dist/` that can be deployed to GitHub Pages or any static host without a backend. `.github/workflows/deploy.yml` installs from the committed lockfile, runs typecheck + tests + build, asserts that the built HTML carries a Content-Security-Policy, then publishes `dist/`.
-
----
-
-## Manual Verification Checklist
-
-- [ ] **First-run**: Welcome card displays; Demo mode works without any API key.
-- [ ] **Key Encryption & Model Load**: entering a valid key encrypts it in IndexedDB `keys`, loads provider models, and populates the grouped selector.
-- [ ] **Direct Turn**: with Response Mode = Direct, a simple query ("Hi Jennifer, what can you do?") resolves in 1 AI call without delegation.
-- [ ] **Delegated Turn**: with Response Mode = Team (or in Demo mode), requesting Instagram captions triggers planning → Copywriter execution → synthesis with an inline status strip.
-- [ ] **Cancellation**: clicking Stop (`■`) aborts the in-flight request and preserves partial text with a stopped marker.
-- [ ] **Error Recovery**: invalid key (`401`) or rate limit (`429`) renders an inline Jennifer recovery card with actionable buttons.
-- [ ] **Unreadable key**: clearing site data in devtools while a key is stored shows "paste the key again" rather than repeating auth errors.
-- [ ] **Brand Guardrails**: Honesty Rule remains locked at the top of Brand DNA; editable attributes save with undo history.
-- [ ] **Delete safety**: deleting a conversation asks for confirmation; "Clear all data" requires typing `DELETE` and also drops session-only keys.
-- [ ] **Library & Export/Import**: save output to library, filter/search, export full studio JSON, and verify merge/replace import validation (importing a package without chats keeps local conversations).
-- [ ] **Mobile & Accessibility**: verified at `375px` and `1440px` widths (`44×44px` touch targets, full-screen drawers, focus trapped inside modals).
-
----
-
-## Docs & design intent
-
-`docs/` contains the original product/technical specifications (PRD, architecture, schemas, prompts, UI spec, test case). They were written **before** the build and describe the intended vanilla-ES design; the shipped app is React 19 + Vite + TypeScript. Where they disagree with the code, the code and `tests/` are authoritative. Concrete known divergences are listed at the top of `docs/ARCHITECTURE.md`.
+- **[Technical Guide](docs/TECHNICAL_GUIDE.md)** — Detailed codebase architecture, IDB v2 schema, security internals, and extension points.
+- **[Engineering, Security, Observability & Reliability Audit](docs/AUDIT_REPORT.md)** — Honest assessment of implemented vs. deferred features, fixes applied, and improvement roadmap.
+- **[CI/CD Workflow](docs/CI_WORKFLOW.md)** — GitHub Actions pipeline stages and Pages deployment.
+- **[Security Policy](SECURITY.md)** — Threat model, accepted client-only limitations, and responsible disclosure.
+- **[Golden Path Test Case](tests/TEST_CASE.md)** — Manual 5-turn hospitality benchmark criteria.

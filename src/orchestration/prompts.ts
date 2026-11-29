@@ -42,7 +42,7 @@ export function buildActivePackageBlock(pkg?: CampaignPackage | null): string {
   const deliverableLines = pkg.deliverables
     .map(
       (d) =>
-        `  <deliverable kind="${d.kind}" status="${d.status}" step="${d.step ?? 'ready'}" title="${escapeFactXml(
+        `  <deliverable kind="${d.kind}" status="${d.status}" step="${d.step ?? 'ready'}" title="${escapeAttrXml(
           d.title
         )}">\n${escapeFactXml((d.markdown || '[Pending]').slice(0, 1200))}\n  </deliverable>`
     )
@@ -117,21 +117,25 @@ export function buildGuardrailsBlock(
       : guardrails.honestyRule;
 
   return `<guardrails priority="highest">
-<honesty_rule>${honestyText}</honesty_rule>
+<honesty_rule>${escapeFactXml(honestyText)}</honesty_rule>
 <brand_dna>
-<essence>${ed.essence}</essence>
-<materials>${ed.materials.join('; ')}</materials>
-<colour_and_light>${ed.colourAndLight.join('; ')}</colour_and_light>
-<people>${ed.people}</people>
-<cinema>${ed.cinema}</cinema>
-<emotion>${ed.emotion}</emotion>
-<avoid>${ed.avoid.join('; ')}</avoid>${ed.extraNotes ? `\n<extra_notes>${ed.extraNotes}</extra_notes>` : ''}
+<essence>${escapeFactXml(ed.essence)}</essence>
+<materials>${escapeFactXml(ed.materials.join('; '))}</materials>
+<colour_and_light>${escapeFactXml(ed.colourAndLight.join('; '))}</colour_and_light>
+<people>${escapeFactXml(ed.people)}</people>
+<cinema>${escapeFactXml(ed.cinema)}</cinema>
+<emotion>${escapeFactXml(ed.emotion)}</emotion>
+<avoid>${escapeFactXml(ed.avoid.join('; '))}</avoid>${ed.extraNotes ? `\n<extra_notes>${escapeFactXml(ed.extraNotes)}</extra_notes>` : ''}
 </brand_dna>
 </guardrails>`;
 }
 
 function escapeFactXml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function escapeAttrXml(text: string): string {
+  return escapeFactXml(text).replace(/"/g, '&quot;');
 }
 
 export function buildSessionFactsBlock(
@@ -173,7 +177,7 @@ function buildSeasonalContextBlock(machinePrompt: string): string {
   const trimmed = machinePrompt.trim();
   if (!trimmed) return '';
   return `<seasonal_context>
-  ${trimmed}
+  ${escapeFactXml(trimmed)}
 </seasonal_context>`;
 }
 
@@ -185,7 +189,7 @@ export function buildExpertsRegistry(experts: Expert[]): string {
   return enabled
     .map(
       (e) =>
-        `  <expert name="${e.name.replace(/"/g, '&quot;')}" role="${e.role.replace(/"/g, '&quot;')}"/>`
+        `  <expert name="${escapeAttrXml(e.name)}" role="${escapeAttrXml(e.role)}"/>`
     )
     .join('\n');
 }

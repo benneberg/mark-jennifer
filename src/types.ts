@@ -178,6 +178,11 @@ export interface DebugEntry {
   summary: string;
   callCount?: number;
   durationMs?: number;
+  usage?: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+  };
   details?: unknown;
 }
 

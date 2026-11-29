@@ -8,6 +8,8 @@ import type {
   CampaignDeliverable,
   CampaignIntake,
   CampaignPackage,
+  CampaignRunStepLog,
+  DebugEntry,
   Guardrails,
   LanguagePref,
   LibraryItemType,
@@ -28,6 +30,7 @@ interface ModulesViewProps {
   onSaveToLibrary: (deliverable: CampaignDeliverable, type: LibraryItemType) => Promise<void>;
   onCopy: (text: string) => void;
   onNotify: (msg: string, variant?: 'info' | 'success' | 'danger') => void;
+  onDebugEntry?: (entry: Omit<DebugEntry, 'id' | 'timestamp'>) => void;
 }
 
 export function ModulesView({
@@ -41,6 +44,7 @@ export function ModulesView({
   onSaveToLibrary,
   onCopy,
   onNotify,
+  onDebugEntry,
 }: ModulesViewProps) {
   const [tab, setTab] = useState<ModuleTab>('video');
   const [loading, setLoading] = useState(false);
@@ -139,6 +143,7 @@ export function ModulesView({
         extraContext = `Research question: ${researchQuestion.trim()}`;
       }
 
+      let stepLog: CampaignRunStepLog | null = null;
       const generated = await generateSingleDeliverableModule({
         kind: tab,
         intake,
@@ -148,12 +153,31 @@ export function ModulesView({
         strategy: tab === 'calendar' ? linkedPkg?.strategy : undefined,
         extraContext,
         signal: controller.signal,
+        onStepComplete: (log) => {
+          stepLog = log;
+        },
       });
 
       setResult(generated);
+      if (stepLog) {
+        const logSnapshot: CampaignRunStepLog = stepLog;
+        onDebugEntry?.({
+          type: 'turn',
+          summary: `Module (${generated.title})`,
+          callCount: logSnapshot.attempts,
+          durationMs: logSnapshot.durationMs,
+          details: { runLog: [logSnapshot] },
+        });
+      }
     } catch (err) {
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
-        onNotify(err instanceof Error ? err.message : 'Module generation failed.', 'danger');
+        const msg = err instanceof Error ? err.message : 'Module generation failed.';
+        onDebugEntry?.({
+          type: 'error',
+          summary: `Module (${tab}) failed: ${msg}`,
+          details: { module: tab, message: msg },
+        });
+        onNotify(msg, 'danger');
       }
     } finally {
       setLoading(false);

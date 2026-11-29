@@ -740,6 +740,7 @@ export default function App() {
                 }
                 onCopy={handleCopyText}
                 onNotify={pushToast}
+                onDebugEntry={addDebugEntry}
               />
             </Suspense>
           )}

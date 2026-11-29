@@ -246,6 +246,7 @@ export function useChat({
               : 'Direct Jennifer reply',
           callCount: result.callCount,
           durationMs: result.durationMs,
+          ...(result.usage ? { usage: result.usage } : {}),
         });
       } catch (err) {
         const isAborted =
@@ -307,7 +308,14 @@ export function useChat({
           addDebugEntry({
             type: 'error',
             summary: `${aiErr.code}: ${aiErr.message}`,
-            details: aiErr,
+            details: {
+              code: aiErr.code,
+              provider: aiErr.provider,
+              status: aiErr.status,
+              retryAfterMs: aiErr.retryAfterMs,
+              modelId: activeSettings.model,
+              hasPartialContent: Boolean(aiErr.partialContent),
+            },
           });
         }
       } finally {

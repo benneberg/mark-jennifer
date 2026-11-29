@@ -45,6 +45,15 @@ export const DELIVERABLE_TITLES: Record<CampaignDeliverableKind, string> = {
   research: 'Market & Competitor Brief',
 };
 
+export const MAX_RUN_LOG_ENTRIES = 30;
+
+export function appendRunLog(
+  existing: CampaignRunStepLog[] | undefined,
+  entry: CampaignRunStepLog
+): CampaignRunStepLog[] {
+  return [...(existing ?? []), entry].slice(-MAX_RUN_LOG_ENTRIES);
+}
+
 export function getRecommendedConcurrency(providerId: ProviderId, modelId: string): number {
   if (providerId === 'mock') return 2;
   const providerMeta = MODEL_METADATA[providerId] ?? {};
@@ -613,7 +622,7 @@ async function executeDeliverablePool(params: {
             : {}),
           status: 'ready',
         };
-        workingPkg.runLog = [...(workingPkg.runLog ?? []), stepLog];
+        workingPkg.runLog = appendRunLog(workingPkg.runLog, stepLog);
       } catch (err) {
         if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
           workingPkg.deliverables[idx] = {
@@ -645,19 +654,16 @@ async function executeDeliverablePool(params: {
           error: { code, message },
           attempts: (workingPkg.deliverables[idx].attempts ?? 0) + attempts,
         };
-        workingPkg.runLog = [
-          ...(workingPkg.runLog ?? []),
-          {
-            step: kind,
-            model: modelId,
-            attempts,
-            firstPassValid: false,
-            lintCodes: [],
-            durationMs,
-            status: 'failed',
-            error: message,
-          },
-        ];
+        workingPkg.runLog = appendRunLog(workingPkg.runLog, {
+          step: kind,
+          model: modelId,
+          attempts,
+          firstPassValid: false,
+          lintCodes: [],
+          durationMs,
+          status: 'failed',
+          error: message,
+        });
       }
 
       completedCount++;
@@ -882,9 +888,19 @@ export async function generateSingleDeliverableModule(params: {
   strategy?: CampaignStrategy;
   extraContext?: string;
   signal: AbortSignal;
+  onStepComplete?: (stepLog: CampaignRunStepLog) => void;
 }): Promise<CampaignDeliverable> {
-  const { kind, intake, settings, guardrails, businessProfile, strategy, extraContext, signal } =
-    params;
+  const {
+    kind,
+    intake,
+    settings,
+    guardrails,
+    businessProfile,
+    strategy,
+    extraContext,
+    signal,
+    onStepComplete,
+  } = params;
   const modelId = settings.provider === 'mock' ? 'hedetangen-demo-v1' : settings.model;
   if (!modelId) {
     throw new AIError({
@@ -913,47 +929,81 @@ export async function generateSingleDeliverableModule(params: {
         kind === 'calendar' ? `Use valid YYYY-MM-DD dates on or after ${localTodayIso}.\n` : ''
       }\nRequired JSON schema shape:\n${buildSchemaShapeInstruction(kind)}`;
 
-  const res = await runStructuredJsonWithRepair<Record<string, unknown>>({
-    providerId: settings.provider,
-    modelId,
-    systemPrompt,
-    userPrompt,
-    schema: getDeliverableSchema(kind),
-    temperature: kind === 'calendar' || kind === 'research' ? 0.25 : 0.35,
-    maxTokens: DELIVERABLE_MAX_TOKENS,
-    signal,
-    semanticValidateFn: (parsed) => {
-      const errs = validateLanguageSeparation(kind, parsed, intake.language);
-      if (kind === 'calendar') {
-        const items = (parsed as { items?: CampaignCalendarItem[] }).items ?? [];
-        errs.push(...validateCalendarSemantics(items, intake, localTodayIso));
-      }
-      return errs;
-    },
-    lintFn: (parsed) =>
-      lintCampaignOutput({
-        kind,
-        markdown: formatDeliverableMarkdown(kind, parsed),
-        structured: parsed,
-        intake,
-        businessProfile,
-        guardrails,
-      }),
-  });
+  const stepStart = performance.now();
+  try {
+    const res = await runStructuredJsonWithRepair<Record<string, unknown>>({
+      providerId: settings.provider,
+      modelId,
+      systemPrompt,
+      userPrompt,
+      schema: getDeliverableSchema(kind),
+      temperature: kind === 'calendar' || kind === 'research' ? 0.25 : 0.35,
+      maxTokens: DELIVERABLE_MAX_TOKENS,
+      signal,
+      semanticValidateFn: (parsed) => {
+        const errs = validateLanguageSeparation(kind, parsed, intake.language);
+        if (kind === 'calendar') {
+          const items = (parsed as { items?: CampaignCalendarItem[] }).items ?? [];
+          errs.push(...validateCalendarSemantics(items, intake, localTodayIso));
+        }
+        return errs;
+      },
+      lintFn: (parsed) =>
+        lintCampaignOutput({
+          kind,
+          markdown: formatDeliverableMarkdown(kind, parsed),
+          structured: parsed,
+          intake,
+          businessProfile,
+          guardrails,
+        }),
+    });
 
-  return {
-    id: generateId(),
-    kind,
-    title: DELIVERABLE_TITLES[kind],
-    markdown: formatDeliverableMarkdown(kind, res.data),
-    structured: res.data,
-    lintIssues: res.lintIssues,
-    repaired: res.repaired,
-    status: 'draft',
-    step: 'ready',
-    attempts: res.attempts,
-    createdAt: nowIso(),
-  };
+    onStepComplete?.({
+      step: kind,
+      model: modelId,
+      attempts: res.attempts,
+      firstPassValid: res.firstPassValid,
+      lintCodes: res.lintIssues.map((i) => i.code),
+      durationMs: res.durationMs,
+      ...(res.promptTokens !== undefined ? { promptTokens: res.promptTokens } : {}),
+      ...(res.completionTokens !== undefined
+        ? { completionTokens: res.completionTokens }
+        : {}),
+      status: 'ready',
+    });
+
+    return {
+      id: generateId(),
+      kind,
+      title: DELIVERABLE_TITLES[kind],
+      markdown: formatDeliverableMarkdown(kind, res.data),
+      structured: res.data,
+      lintIssues: res.lintIssues,
+      repaired: res.repaired,
+      status: 'draft',
+      step: 'ready',
+      attempts: res.attempts,
+      createdAt: nowIso(),
+    };
+  } catch (err) {
+    if (!(signal.aborted || (err instanceof DOMException && err.name === 'AbortError'))) {
+      onStepComplete?.({
+        step: kind,
+        model: modelId,
+        attempts: err instanceof StructuredStepError ? err.attempts : 1,
+        firstPassValid: false,
+        lintCodes: [],
+        durationMs:
+          err instanceof StructuredStepError
+            ? err.durationMs
+            : Math.round(performance.now() - stepStart),
+        status: 'failed',
+        error: err instanceof Error ? err.message : 'Module step failed.',
+      });
+    }
+    throw err;
+  }
 }
 
 export { runStructuredJsonWithRepair, buildSchemaShapeInstruction };

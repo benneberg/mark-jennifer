@@ -137,8 +137,8 @@ export function SettingsPanel({
           'API keys require a secure context (HTTPS or localhost). Uncheck "Remember key" for session-only use.'
         );
       }
-      await saveApiKey(settings.provider, effectiveKey, settings.rememberKey);
       await onValidateAndLoadModels(settings.provider, effectiveKey);
+      await saveApiKey(settings.provider, effectiveKey, settings.rememberKey);
       setHasStoredKey(true);
       setHasUnreadableKey(false);
       setKeyInput('');
