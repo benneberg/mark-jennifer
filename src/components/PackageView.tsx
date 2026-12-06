@@ -9,13 +9,17 @@ import {
   Copy,
   FileText,
   Film,
+  Image as ImageIcon,
   Loader2,
   MessageSquare,
+  Paintbrush,
   Plus,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Square,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   buildCompletePackageZip,
@@ -24,28 +28,43 @@ import {
   calendarToICS,
   extractCalendarItems,
 } from '../campaign/exportPackage';
+import { DEFAULT_AD_FORMATS } from '../campaign/plan';
 import { computeReviewCounts } from '../campaign/review';
+import type { AdVariantItem } from '../campaign/schemas';
 import type {
+  AdFormatId,
   BusinessProfile,
   CampaignDeliverable,
   CampaignDeliverableKind,
   CampaignPackage,
+  CreativeSpec,
   DeliverableComment,
+  Guardrails,
+  ImageAsset,
+  ImageAssetSource,
+  ImagePromptItem,
+  LanguagePref,
   LibraryItemType,
 } from '../types';
 import { formatDateTime } from '../utils/dates';
 import { SafeMarkdown } from '../utils/markdown';
 import { STRINGS } from '../i18n/strings';
+import { AssetLibrary } from './AssetLibrary';
 import { ConfirmModal } from './ConfirmModal';
+import { CreativeEditor } from './CreativeEditor';
 import { DeliverableComments } from './DeliverableComments';
 
 interface PackageViewProps {
   packages: CampaignPackage[];
+  assets: ImageAsset[];
   activePackageId: string | null;
   businessProfile: BusinessProfile;
+  guardrails: Guardrails;
+  defaultLanguage: LanguagePref;
   pkgGenerating?: boolean;
   pkgProgressLabel?: string | null;
   regeneratingDeliverableId?: string | null;
+  generatingImagePromptsPkgId?: string | null;
   onSelectPackage: (id: string) => void;
   onNewPackage: () => void;
   onNewWinterPackage?: () => void;
@@ -82,6 +101,18 @@ interface PackageViewProps {
   ) => Promise<void>;
   onAskJenniferRevise: (pkg: CampaignPackage) => void;
   onDeletePackage: (id: string) => Promise<void>;
+  onUploadAssets: (
+    files: FileList | File[],
+    source: ImageAssetSource,
+    packageId?: string
+  ) => Promise<ImageAsset[]>;
+  onUpdateAsset: (
+    id: string,
+    patch: Partial<Pick<ImageAsset, 'source' | 'altText' | 'name' | 'packageId'>>
+  ) => Promise<void>;
+  onRemoveAsset: (id: string) => Promise<void>;
+  onSaveCreativeSpec: (pkgId: string, spec: CreativeSpec) => Promise<void>;
+  onGenerateImagePrompts: (pkgId: string) => Promise<CampaignDeliverable | null>;
   onCopy: (text: string) => void;
   onNotify: (msg: string, variant?: 'info' | 'success' | 'danger') => void;
 }
@@ -100,9 +131,19 @@ function triggerBlobDownload(filename: string, data: BlobPart, mime: string) {
 
 function deliverableKindToLibraryType(kind: CampaignDeliverableKind): LibraryItemType {
   if (kind === 'research') return 'research';
-  if (kind === 'video') return 'visual-brief';
+  if (kind === 'video' || kind === 'image_prompts') return 'visual-brief';
   if (kind === 'calendar') return 'campaign';
   return 'copy';
+}
+
+function formatImagePromptClipboard(item: ImagePromptItem): string {
+  return [
+    item.promptEn,
+    item.negativePromptEn ? `Negative prompt: ${item.negativePromptEn}` : '',
+    item.honestyNote ? `Note: ${item.honestyNote}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 function slugifyBusinessName(name: string): string {
@@ -116,11 +157,15 @@ function slugifyBusinessName(name: string): string {
 
 export function PackageView({
   packages,
+  assets,
   activePackageId,
   businessProfile,
+  guardrails,
+  defaultLanguage,
   pkgGenerating = false,
   pkgProgressLabel = null,
   regeneratingDeliverableId = null,
+  generatingImagePromptsPkgId = null,
   onSelectPackage,
   onNewPackage,
   onNewWinterPackage,
@@ -136,6 +181,11 @@ export function PackageView({
   onSaveDeliverableToLibrary,
   onAskJenniferRevise,
   onDeletePackage,
+  onUploadAssets,
+  onUpdateAsset,
+  onRemoveAsset,
+  onSaveCreativeSpec,
+  onGenerateImagePrompts,
   onCopy,
   onNotify,
 }: PackageViewProps) {
@@ -145,6 +195,13 @@ export function PackageView({
   const [tweakNote, setTweakNote] = useState('');
   const [overrideOpenId, setOverrideOpenId] = useState<string | null>(null);
   const [overrideReasonInput, setOverrideReasonInput] = useState('');
+  const [assetLibraryOpen, setAssetLibraryOpen] = useState(false);
+  const [creativeTarget, setCreativeTarget] = useState<{
+    adDeliverable: CampaignDeliverable;
+    variantIndex: number;
+    variant: AdVariantItem;
+    formats: AdFormatId[];
+  } | null>(null);
 
   const activePkg = useMemo(
     () => packages.find((p) => p.id === activePackageId) ?? packages[0] ?? null,
@@ -160,6 +217,50 @@ export function PackageView({
     () => (activePkg ? buildVideoPromptPack(activePkg, businessProfile) : null),
     [activePkg, businessProfile]
   );
+
+  const imagePromptsDeliverable = useMemo(
+    () => activePkg?.deliverables.find((d) => d.kind === 'image_prompts') ?? null,
+    [activePkg]
+  );
+
+  const imagePromptsList = useMemo(() => {
+    if (!imagePromptsDeliverable?.structured || typeof imagePromptsDeliverable.structured !== 'object') {
+      return [] as ImagePromptItem[];
+    }
+    const raw = (imagePromptsDeliverable.structured as { prompts?: unknown[] }).prompts;
+    return Array.isArray(raw) ? (raw as ImagePromptItem[]) : [];
+  }, [imagePromptsDeliverable]);
+
+  const handleCopyOrGeneratePrompt = async (
+    copyKey: string,
+    purpose: ImagePromptItem['purpose'],
+    variantIndex?: number
+  ) => {
+    if (!activePkg) return;
+    let prompts = imagePromptsList;
+    if (!imagePromptsDeliverable) {
+      const generated = await onGenerateImagePrompts(activePkg.id);
+      if (!generated?.structured || typeof generated.structured !== 'object') return;
+      const raw = (generated.structured as { prompts?: unknown[] }).prompts;
+      prompts = Array.isArray(raw) ? (raw as ImagePromptItem[]) : [];
+    }
+
+    const match =
+      prompts.find(
+        (p) =>
+          p.purpose === purpose &&
+          (variantIndex === undefined || p.forVariantIndex === variantIndex)
+      ) ??
+      prompts.find((p) => p.purpose === purpose) ??
+      prompts[0];
+
+    if (!match) {
+      onNotify('Image prompts updated — see the Image Prompts deliverable below.', 'info');
+      return;
+    }
+
+    handleCopy(copyKey, formatImagePromptClipboard(match));
+  };
 
   const groupedChecklist = useMemo(() => {
     if (!activePkg) return [];
@@ -217,6 +318,8 @@ export function PackageView({
   const doneCount = activePkg.checklist.filter((c) => c.done).length;
   const totalCount = activePkg.checklist.length;
   const progressPct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+
+  const reviewCounts = computeReviewCounts(activePkg.deliverables);
 
   const reviewCounts = computeReviewCounts(activePkg.deliverables);
 
@@ -487,6 +590,18 @@ export function PackageView({
 
               <button
                 type="button"
+                onClick={() => setAssetLibraryOpen(true)}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-full glass-surface border border-[var(--border)] text-[var(--text)] hover:border-[var(--border-strong)]"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>
+                  {STRINGS.media.libraryTitle}
+                  {assets.length > 0 ? ` (${assets.length})` : ''}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => onAskJenniferRevise(activePkg)}
                 className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-full glass-surface border border-[var(--border)] text-[var(--text)] hover:border-[var(--border-strong)]"
               >
@@ -504,6 +619,48 @@ export function PackageView({
                 <span>Delete</span>
               </button>
             </div>
+
+            {activePkg.deliverables.length > 0 && (
+              <div
+                aria-label={STRINGS.review.barLabel}
+                className="p-3.5 rounded-[18px] bg-[var(--surface-muted)] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                    <span className="font-semibold text-[var(--text)]">
+                      {STRINGS.review.approvedOfTotal(
+                        reviewCounts.approved,
+                        reviewCounts.total
+                      )}
+                    </span>
+                    {reviewCounts.changesRequested > 0 && (
+                      <span className="font-mono-tabular text-[var(--tangerine)]">
+                        {STRINGS.review.changesRequestedCount(
+                          reviewCounts.changesRequested
+                        )}
+                      </span>
+                    )}
+                    {reviewCounts.draft > 0 && (
+                      <span className="font-mono-tabular text-[var(--text-muted)]">
+                        {STRINGS.review.draftCount(reviewCounts.draft)}
+                      </span>
+                    )}
+                  </div>
+                  {reviewCounts.approved < reviewCounts.total && (
+                    <p className="text-[11px] text-[var(--text-faint)]">
+                      {STRINGS.review.exportAllDraftNote}
+                    </p>
+                  )}
+                </div>
+
+                <div className="w-full sm:w-44 h-2 rounded-full bg-[var(--bg)] border border-[var(--border)] overflow-hidden shrink-0">
+                  <div
+                    className="h-full bg-[var(--lime)] transition-all"
+                    style={{ width: `${reviewCounts.approvalPct}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {activePkg.deliverables.length > 0 && (
               <div
@@ -1060,6 +1217,144 @@ export function PackageView({
                     </p>
                   )}
 
+                  {d.kind === 'ad' &&
+                    Boolean(d.structured) &&
+                    typeof d.structured === 'object' &&
+                    Array.isArray((d.structured as { variants?: AdVariantItem[] }).variants) && (
+                      <div className="pt-3 border-t border-[var(--border)] space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)]">
+                            Ad Creatives &amp; Visual Slots
+                          </span>
+                          <span className="text-[11px] text-[var(--text-faint)]">
+                            {STRINGS.imagePrompts.externalNotice}
+                          </span>
+                        </div>
+                        <div className="space-y-2">
+                          {(d.structured as { variants: AdVariantItem[] }).variants.map(
+                            (variant, vIdx) => {
+                              const specFormats =
+                                activePkg.intake.specs?.find(
+                                  (s) =>
+                                    (d.specId && s.id === d.specId) ||
+                                    s.kind === 'ad'
+                                )?.formats ?? DEFAULT_AD_FORMATS;
+                              const savedCount = (activePkg.creatives ?? []).filter(
+                                (c) => c.adDeliverableId === d.id && c.variantIndex === vIdx
+                              ).length;
+                              const isGeneratingPrompts =
+                                generatingImagePromptsPkgId === activePkg.id;
+                              const copyKey = `img-prompt-ad-${d.id}-${vIdx}`;
+
+                              return (
+                                <div
+                                  key={vIdx}
+                                  className="p-3 rounded-[16px] bg-[var(--surface-muted)] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold text-[var(--text)] truncate">
+                                      Variant {vIdx + 1}: {variant.angle}
+                                    </div>
+                                    <div className="text-[11px] font-mono-tabular text-[var(--text-faint)]">
+                                      {savedCount > 0
+                                        ? `${savedCount} creative size(s) customized`
+                                        : `Ready for ${specFormats.length} format(s)`}
+                                    </div>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setCreativeTarget({
+                                          adDeliverable: d,
+                                          variantIndex: vIdx,
+                                          variant,
+                                          formats: specFormats,
+                                        })
+                                      }
+                                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full bg-[var(--lime)] hover:bg-[var(--lime-hover)] text-[#181817]"
+                                    >
+                                      <Paintbrush className="w-3.5 h-3.5" />
+                                      <span>{STRINGS.creative.editCreativeButton}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isGeneratingPrompts}
+                                      onClick={() =>
+                                        void handleCopyOrGeneratePrompt(copyKey, 'ad', vIdx)
+                                      }
+                                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-full border border-[var(--border)] text-[var(--text)] hover:border-[var(--border-strong)] disabled:opacity-50"
+                                    >
+                                      {isGeneratingPrompts ? (
+                                        <>
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                          <span>{STRINGS.imagePrompts.generating}</span>
+                                        </>
+                                      ) : copiedId === copyKey ? (
+                                        <>
+                                          <Check className="w-3.5 h-3.5 text-[var(--success)]" />
+                                          <span>{STRINGS.imagePrompts.copied}</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Sparkles className="w-3.5 h-3.5" />
+                                          <span>
+                                            {imagePromptsDeliverable
+                                              ? STRINGS.imagePrompts.copyButton
+                                              : STRINGS.imagePrompts.generateButton}
+                                          </span>
+                                        </>
+                                      )}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            }
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                  {d.kind === 'landing' && d.markdown && (
+                    <div className="pt-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-[var(--text-muted)]">
+                        Hero visual: {STRINGS.imagePrompts.externalNotice}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={generatingImagePromptsPkgId === activePkg.id}
+                        onClick={() =>
+                          void handleCopyOrGeneratePrompt(
+                            `img-prompt-landing-${d.id}`,
+                            'landing_hero'
+                          )
+                        }
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-full border border-[var(--border)] text-[var(--text)] hover:border-[var(--border-strong)] disabled:opacity-50"
+                      >
+                        {generatingImagePromptsPkgId === activePkg.id ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>{STRINGS.imagePrompts.generating}</span>
+                          </>
+                        ) : copiedId === `img-prompt-landing-${d.id}` ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[var(--success)]" />
+                            <span>{STRINGS.imagePrompts.copied}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>
+                              {imagePromptsDeliverable
+                                ? STRINGS.imagePrompts.copyButton
+                                : STRINGS.imagePrompts.generateButton}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+
                   {(!isStepPendingOrFailed || (d.comments?.length ?? 0) > 0) && (
                     <DeliverableComments
                       deliverable={d}
@@ -1098,6 +1393,64 @@ export function PackageView({
         }}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      {assetLibraryOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={STRINGS.media.libraryTitle}
+          className="fixed inset-0 z-50 bg-[rgba(24,24,23,0.6)] backdrop-blur-[4px] flex items-center justify-center p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setAssetLibraryOpen(false);
+          }}
+        >
+          <div className="w-full h-full sm:h-auto sm:max-h-[88vh] sm:max-w-[820px] sm:rounded-[28px] bg-[var(--bg)] border border-[var(--border)] shadow-[var(--shadow-md)] flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[var(--border)] flex items-center justify-between gap-2 shrink-0">
+              <h2 className="text-lg font-medium text-[var(--text)]">
+                {STRINGS.media.libraryTitle}
+              </h2>
+              <button
+                type="button"
+                aria-label="Close photo library"
+                onClick={() => setAssetLibraryOpen(false)}
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-full border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              <AssetLibrary
+                assets={assets}
+                packageId={activePkg.id}
+                onUploadAssets={onUploadAssets}
+                onUpdateAsset={onUpdateAsset}
+                onRemoveAsset={onRemoveAsset}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {creativeTarget && (
+        <CreativeEditor
+          open
+          pkg={activePkg}
+          adDeliverable={creativeTarget.adDeliverable}
+          variantIndex={creativeTarget.variantIndex}
+          variant={creativeTarget.variant}
+          formats={creativeTarget.formats}
+          assets={assets}
+          businessProfile={businessProfile}
+          guardrails={guardrails}
+          defaultLang={defaultLanguage === 'sv' ? 'sv' : 'en'}
+          onSaveSpec={onSaveCreativeSpec}
+          onUploadAssets={onUploadAssets}
+          onUpdateAsset={onUpdateAsset}
+          onRemoveAsset={onRemoveAsset}
+          onNotify={onNotify}
+          onClose={() => setCreativeTarget(null)}
+        />
+      )}
     </div>
   );
 }

@@ -20,10 +20,17 @@ import {
   hasUnresolvedComments,
   toggleDeliverableCommentResolved,
 } from '../campaign/review';
-import { formatStrategyMarkdown } from '../campaign/schemas';
+import { importImageFile } from '../media/importImage';
+import { formatStrategyMarkdown, type AdVariantItem, type LandingDeliverableData } from '../campaign/schemas';
 import { STRINGS } from '../i18n/strings';
 import { idbGet } from '../storage/db';
-import { deletePackage, savePackage } from '../storage/entities';
+import {
+  deleteAsset,
+  deletePackage,
+  saveAsset,
+  savePackage,
+  updateAssetMeta,
+} from '../storage/entities';
 import type {
   AppSettings,
   BusinessProfile,
@@ -32,9 +39,12 @@ import type {
   CampaignPackage,
   CampaignPlan,
   CampaignRunStepLog,
+  CreativeSpec,
   DebugEntry,
   DeliverableComment,
   Guardrails,
+  ImageAsset,
+  ImageAssetSource,
   PackageStatus,
   ToastItem,
 } from '../types';
@@ -73,10 +83,12 @@ export function useCampaigns({
   onPackageReadyToView,
 }: UseCampaignsParams) {
   const [packages, setPackages] = useState<CampaignPackage[]>([]);
+  const [assets, setAssets] = useState<ImageAsset[]>([]);
   const [activePackageId, setActivePackageId] = useState<string | null>(null);
   const [pkgGenerating, setPkgGenerating] = useState(false);
   const [pkgProgressLabel, setPkgProgressLabel] = useState<string | null>(null);
   const [regeneratingDeliverableId, setRegeneratingDeliverableId] = useState<string | null>(null);
+  const [generatingImagePromptsPkgId, setGeneratingImagePromptsPkgId] = useState<string | null>(null);
 
   const packagesRef = useRef<CampaignPackage[]>(packages);
   useEffect(() => {
@@ -789,14 +801,227 @@ export function useCampaigns({
     [activePackageId, pushToast]
   );
 
+  const uploadAssets = useCallback(
+    async (
+      files: FileList | File[],
+      source: ImageAssetSource = 'owner_photo',
+      packageId?: string
+    ): Promise<ImageAsset[]> => {
+      const list = Array.from(files);
+      const uploaded: ImageAsset[] = [];
+      for (const file of list) {
+        try {
+          const asset = await importImageFile(file, { source, packageId });
+          await saveAsset(asset);
+          uploaded.push(asset);
+        } catch (err) {
+          pushToast(
+            err instanceof Error ? err.message : `Could not import ${file.name}.`,
+            'danger'
+          );
+        }
+      }
+      if (uploaded.length > 0) {
+        setAssets((prev) => [...uploaded, ...prev]);
+        pushToast(
+          uploaded.length === 1
+            ? `Added "${uploaded[0].name}" to Photo Library.`
+            : `Added ${uploaded.length} images to Photo Library.`,
+          'success'
+        );
+      }
+      return uploaded;
+    },
+    [pushToast]
+  );
+
+  const updateAsset = useCallback(
+    async (
+      id: string,
+      patch: Partial<Pick<ImageAsset, 'source' | 'altText' | 'name' | 'packageId'>>
+    ) => {
+      const updated = await updateAssetMeta(id, patch);
+      if (updated) {
+        setAssets((prev) => prev.map((a) => (a.id === id ? updated : a)));
+      }
+    },
+    []
+  );
+
+  const removeAsset = useCallback(
+    async (id: string) => {
+      await deleteAsset(id);
+      setAssets((prev) => prev.filter((a) => a.id !== id));
+      const affected = packagesRef.current.filter((p) =>
+        p.creatives?.some((c) => c.assetId === id || c.logoOverlay?.assetId === id)
+      );
+      for (const pkg of affected) {
+        await updatePackage(pkg.id, (freshPkg) => ({
+          ...freshPkg,
+          creatives: freshPkg.creatives?.map((c) => ({
+            ...c,
+            ...(c.assetId === id ? { assetId: undefined } : {}),
+            ...(c.logoOverlay?.assetId === id ? { logoOverlay: undefined } : {}),
+          })),
+          updatedAt: nowIso(),
+        }));
+      }
+      pushToast('Image deleted from library.', 'info');
+    },
+    [pushToast, updatePackage]
+  );
+
+  const saveCreativeSpec = useCallback(
+    async (pkgId: string, spec: CreativeSpec) => {
+      await updatePackage(pkgId, (freshPkg) => {
+        const current = freshPkg.creatives ?? [];
+        const matchIdx = current.findIndex(
+          (c) =>
+            c.id === spec.id ||
+            (c.adDeliverableId === spec.adDeliverableId &&
+              c.variantIndex === spec.variantIndex &&
+              c.format === spec.format)
+        );
+        const nextCreatives =
+          matchIdx >= 0
+            ? current.map((c, idx) => (idx === matchIdx ? spec : c))
+            : [...current, spec];
+        return {
+          ...freshPkg,
+          creatives: nextCreatives,
+          updatedAt: nowIso(),
+        };
+      });
+    },
+    [updatePackage]
+  );
+
+  const generateImagePromptsForPackage = useCallback(
+    async (pkgId: string): Promise<CampaignDeliverable | null> => {
+      if (!isConfigured) {
+        pushToast('Add an API key or enable Demo Mode in Settings first.', 'info');
+        onRequireSetup();
+        return null;
+      }
+      if (generatingImagePromptsPkgId) return null;
+
+      const target =
+        packagesRef.current.find((p) => p.id === pkgId) ??
+        (await idbGet<CampaignPackage>('packages', pkgId));
+      if (!target) return null;
+
+      const controller = new AbortController();
+      abortMapRef.current.set(`img-${pkgId}`, controller);
+      setGeneratingImagePromptsPkgId(pkgId);
+
+      let stepLog: CampaignRunStepLog | null = null;
+      try {
+        const adDeliverable = target.deliverables.find(
+          (d) => d.kind === 'ad' && d.structured && typeof d.structured === 'object'
+        );
+        const adVariants =
+          (adDeliverable?.structured as { variants?: AdVariantItem[] } | undefined)?.variants ?? [];
+        const landingDeliverable = target.deliverables.find(
+          (d) => d.kind === 'landing' && d.structured && typeof d.structured === 'object'
+        );
+        const landingData = landingDeliverable?.structured as LandingDeliverableData | undefined;
+
+        const adLines = adVariants.map(
+          (v, idx) =>
+            `- Ad variant ${idx} (forVariantIndex: ${idx}): angle="${v.angle}", visualDirection="${v.visualDirection}"`
+        );
+        const landingLine = landingData
+          ? `- Landing hero: headlineEn="${landingData.heroHeadlineEn}", subheadlineEn="${landingData.subheadlineEn}"`
+          : '';
+
+        const extraContext = [
+          'Generate matching image prompts for these slots in the package:',
+          ...adLines,
+          landingLine,
+          'Return one prompt per ad variant (purpose="ad", matching forVariantIndex 0..N-1) and one for landing_hero when a landing page exists.',
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        const generated = await generateSingleDeliverableModule({
+          kind: 'image_prompts',
+          intake: target.intake,
+          settings,
+          guardrails,
+          businessProfile,
+          strategy: target.strategy,
+          extraContext,
+          signal: controller.signal,
+          onStepComplete: (log) => {
+            stepLog = log;
+          },
+        });
+
+        await updatePackage(pkgId, (freshPkg) => {
+          const existingIdx = freshPkg.deliverables.findIndex((d) => d.kind === 'image_prompts');
+          const nextDeliverables =
+            existingIdx >= 0
+              ? freshPkg.deliverables.map((d, idx) => (idx === existingIdx ? generated : d))
+              : [...freshPkg.deliverables, generated];
+          return {
+            ...freshPkg,
+            deliverables: nextDeliverables,
+            lintSummary: computeSummary(freshPkg, nextDeliverables),
+            ...(stepLog ? { runLog: appendRunLog(freshPkg.runLog, stepLog) } : {}),
+            updatedAt: nowIso(),
+          };
+        });
+
+        if (stepLog) {
+          const logSnapshot: CampaignRunStepLog = stepLog;
+          addDebugEntry({
+            type: 'turn',
+            summary: `Generated image prompts (${target.name})`,
+            callCount: logSnapshot.attempts,
+            durationMs: logSnapshot.durationMs,
+            details: { runLog: [logSnapshot] },
+          });
+        }
+        pushToast('Generated verified image prompts.', 'success');
+        return generated;
+      } catch (err) {
+        if (!(controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError'))) {
+          pushToast(
+            err instanceof Error ? err.message : 'Could not generate image prompts.',
+            'danger'
+          );
+        }
+        return null;
+      } finally {
+        abortMapRef.current.delete(`img-${pkgId}`);
+        setGeneratingImagePromptsPkgId(null);
+      }
+    },
+    [
+      addDebugEntry,
+      businessProfile,
+      computeSummary,
+      generatingImagePromptsPkgId,
+      guardrails,
+      isConfigured,
+      onRequireSetup,
+      pushToast,
+      settings,
+      updatePackage,
+    ]
+  );
+
   return {
     packages,
     setPackages,
+    assets,
+    setAssets,
     activePackageId,
     setActivePackageId,
     pkgGenerating,
     pkgProgressLabel,
     regeneratingDeliverableId,
+    generatingImagePromptsPkgId,
     generatePackage,
     proposePlanPackage,
     editProposedPlan,
@@ -809,6 +1034,11 @@ export function useCampaigns({
     toggleChecklistTask,
     toggleDeliverableApprove,
     removePackageById,
+    uploadAssets,
+    updateAsset,
+    removeAsset,
+    saveCreativeSpec,
+    generateImagePromptsForPackage,
     cancelOperation,
   };
 }

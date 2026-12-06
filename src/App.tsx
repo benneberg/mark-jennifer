@@ -28,6 +28,7 @@ import {
   getDefaultBusinessProfile,
   getOrCreateActiveChat,
   loadAllChats,
+  loadAssets,
   loadBusinessProfile,
   loadExperts,
   loadGuardrails,
@@ -209,12 +210,15 @@ export default function App() {
   // Destructure stable callbacks & values for hook dependencies
   const {
     setPackages,
+    assets,
+    setAssets,
     setActivePackageId,
     packages,
     activePackageId,
     pkgGenerating,
     pkgProgressLabel,
     regeneratingDeliverableId,
+    generatingImagePromptsPkgId,
     generatePackage,
     editProposedPlan,
     confirmAndGeneratePlan,
@@ -226,6 +230,11 @@ export default function App() {
     toggleChecklistTask,
     toggleDeliverableApprove,
     removePackageById,
+    uploadAssets,
+    updateAsset,
+    removeAsset,
+    saveCreativeSpec,
+    generateImagePromptsForPackage,
     cancelOperation,
   } = campaigns;
 
@@ -277,6 +286,7 @@ export default function App() {
         loadedGuardrails,
         loadedProfile,
         loadedPackages,
+        loadedAssets,
         libRes,
         initialChat,
         allChats,
@@ -286,6 +296,7 @@ export default function App() {
         loadGuardrails(),
         loadBusinessProfile(),
         loadPackages(),
+        loadAssets(),
         loadLibrary(),
         getOrCreateActiveChat(),
         loadAllChats(),
@@ -299,6 +310,7 @@ export default function App() {
       setGuardrails(loadedGuardrails);
       setBusinessProfile(loadedProfile);
       setPackages(loadedPackages);
+      setAssets(loadedAssets);
       setActivePackageId(
         (curr) =>
           curr ??
@@ -332,7 +344,7 @@ export default function App() {
       setLoadingChat(false);
       setReady(true);
     }
-  }, [pushToast, setActiveChat, setActivePackageId, setChats, setMessages, setPackages]);
+  }, [pushToast, setActiveChat, setActivePackageId, setAssets, setChats, setMessages, setPackages]);
 
   useEffect(() => {
     bootstrapStudio();
@@ -723,11 +735,15 @@ export default function App() {
             <Suspense fallback={<ViewFallback />}>
               <PackageView
                 packages={packages}
+                assets={assets}
                 activePackageId={activePackageId}
                 businessProfile={businessProfile}
+                guardrails={guardrails}
+                defaultLanguage={settings.language}
                 pkgGenerating={pkgGenerating}
                 pkgProgressLabel={pkgProgressLabel}
                 regeneratingDeliverableId={regeneratingDeliverableId}
+                generatingImagePromptsPkgId={generatingImagePromptsPkgId}
                 onSelectPackage={setActivePackageId}
                 onNewPackage={() => {
                   setWizardDraft(null);
@@ -757,6 +773,11 @@ export default function App() {
                   window.setTimeout(() => composerInputRef.current?.focus(), 50);
                 }}
                 onDeletePackage={removePackageById}
+                onUploadAssets={uploadAssets}
+                onUpdateAsset={updateAsset}
+                onRemoveAsset={removeAsset}
+                onSaveCreativeSpec={saveCreativeSpec}
+                onGenerateImagePrompts={generateImagePromptsForPackage}
                 onCopy={handleCopyText}
                 onNotify={pushToast}
               />

@@ -224,7 +224,7 @@ export class MockProvider implements AIProvider {
     const pressLine = bp.verifiedPress[0] ?? '';
     const guestCap = bp.unitCapacityGuests;
 
-    const schemaMatch = `${sys}\n${userPrompt}`.match(/"schema_type"\s*:\s*"([a-z]+)"/i);
+    const schemaMatch = `${sys}\n${userPrompt}`.match(/"schema_type"\s*:\s*"([a-z_]+)"/i);
     const schemaType = schemaMatch?.[1]?.toLowerCase() ?? 'strategy';
 
     const offerMatch = userPrompt.match(/coreOffer["']?\s*:\s*"([^"]+)"/i);
@@ -689,6 +689,90 @@ export class MockProvider implements AIProvider {
         ],
         ctaSv: 'Se lediga datum',
         ctaEn: 'View open dates',
+      });
+    }
+
+    if (schemaType === 'image_prompts') {
+      const refDesc = refMatch?.[1]?.trim();
+      const negPrompt = hasRef
+        ? 'extra unverified structures, crowds, posed stock models, neon lighting, text overlays, watermarks'
+        : 'buildings, cabins, huts, cottages, docks, piers, jetties, boats, crowds, stock models, text overlays, logos, watermarks';
+      const honestyNote = hasRef
+        ? `Reference supplied (${refDesc}) — use your reference photo as image input in your tool and keep natural scenery accurate.`
+        : 'Atmosphere-only prompt (referenceRequired: false) — no buildings or silhouettes implied. Copy into an external image tool.';
+
+      return JSON.stringify({
+        prompts: [
+          {
+            purpose: 'ad',
+            forVariantIndex: 0,
+            aspect: 'ig_feed_4x5',
+            promptEn: hasRef
+              ? `Editorial Nordic photography using reference "${refDesc}" at blue-hour dusk beside calm winter lake water, soft rising warmth mist, understated natural light, clean 4:5 negative space for headline.`
+              : 'Editorial Nordic nature photography at blue-hour dusk: faint warm mist rising over dark calm winter lake water, birch twigs coated in delicate hoarfrost, low amber lantern glow in the snow, overcast soft sky, generous clean negative space for headline.',
+            promptSv: hasRef
+              ? `Redaktionellt nordiskt fotografi baserat på referensen "${refDesc}" i blå skymning vid lugnt vintervatten, mjuk ånga och naturligt ljus, ren negativ yta i 4:5 för rubrik.`
+              : 'Redaktionellt nordiskt naturfoto i blå skymning: stilla mörkt vintervatten med tunn dimma, frostnupna björkkvistar och mjukt varmt sken mot snön, ren negativ yta för rubrik.',
+            negativePromptEn: negPrompt,
+            referenceRequired: hasRef,
+            honestyNote,
+          },
+          {
+            purpose: 'ad',
+            forVariantIndex: 1,
+            aspect: 'tiktok_9x16',
+            promptEn: hasRef
+              ? `Vertical 9:16 morning frame anchored on reference "${refDesc}", crisp lake air, pale silver sunlight, grounded documentary realism.`
+              : 'Vertical 9:16 editorial close-up of weathered dark timber grain meeting swirling sauna steam against deep winter indigo mist, soft diffused daylight, calm tactile Nordic minimalism.',
+            promptSv: hasRef
+              ? `Stående 9:16 morgonbild utifrån referensen "${refDesc}" med klar sjöluft och blekt morgonljus.`
+              : 'Stående 9:16 närbild på mörkt väderbitet trä och lätt vattenånga mot kall vinterdimma, mjukt dagsljus och stilla nordisk minimalism.',
+            negativePromptEn: negPrompt,
+            referenceRequired: hasRef,
+            honestyNote,
+          },
+          {
+            purpose: 'ad',
+            forVariantIndex: 2,
+            aspect: 'ig_story_9x16',
+            promptEn: hasRef
+              ? `Vertical 9:16 twilight still frame based on "${refDesc}", quiet star-ready horizon and subtle golden interior warmth.`
+              : 'Vertical 9:16 quiet winter night sky beginning to clear over dark still lake water with distant evergreen reflection, soft natural twilight grain, peaceful empty horizon without guaranteed aurora.',
+            promptSv: hasRef
+              ? `Stående 9:16 skymningsbild utifrån "${refDesc}" med stilla horisont och diskret värme.`
+              : 'Stående 9:16 lugn vinterskymning över blankt mörkt vatten med stilla spegling av granskog, naturligt ljus utan överdrivna effekter.',
+            negativePromptEn: negPrompt,
+            referenceRequired: hasRef,
+            honestyNote,
+          },
+          {
+            purpose: 'ad',
+            forVariantIndex: 3,
+            aspect: 'fb_link_1_91x1',
+            promptEn: hasRef
+              ? `Landscape 1.91:1 editorial scene referencing "${refDesc}" with calm water reflection and natural Nordic winter palette.`
+              : 'Horizontal 1.91:1 still-life editorial photograph of two handmade stoneware tea cups resting on rough frost-dusted timber beside steaming warm air and pine needles, soft morning light.',
+            promptSv: hasRef
+              ? `Liggande 1.91:1 redaktionell bild utifrån "${refDesc}" med stilla vattenspegling.`
+              : 'Liggande 1.91:1 stilleben av två handgjorda stengodskoppar på frostigt trä med lätt ånga och tallbarr i mjukt morgonljus.',
+            negativePromptEn: negPrompt,
+            referenceRequired: hasRef,
+            honestyNote,
+          },
+          {
+            purpose: 'landing_hero',
+            aspect: '16:9',
+            promptEn: hasRef
+              ? `Wide 16:9 Nordic editorial hero image grounded in "${refDesc}", peaceful calm lake horizon, ample open negative space on left third for headline.`
+              : 'Wide 16:9 calm Nordic lake horizon at winter dusk: dark glossy water, drifting wisps of gentle mist, frost-rimmed sedge grass, warm muted twilight glow, uncluttered left third for web hero copy.',
+            promptSv: hasRef
+              ? `Bred 16:9 nordisk huvudbild baserad på "${refDesc}" med lugn sjöhorisont och ren yta till vänster för rubrik.`
+              : 'Bred 16:9 stilla nordisk sjöhorisont i vinterskymning: mörkt blankt vatten, tunn dimma, frostigt sjögräs och gott om ren yta till vänster för rubrik.',
+            negativePromptEn: negPrompt,
+            referenceRequired: hasRef,
+            honestyNote,
+          },
+        ],
       });
     }
 

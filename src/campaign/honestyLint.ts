@@ -125,8 +125,17 @@ function extractVisualSegments(
         }
       }
     }
+    if (Array.isArray(obj.prompts)) {
+      for (const pr of obj.prompts) {
+        if (pr && typeof pr === 'object') {
+          const rec = pr as Record<string, unknown>;
+          if (typeof rec.promptEn === 'string') segments.push({ text: rec.promptEn, isSv: false });
+          if (typeof rec.promptSv === 'string') segments.push({ text: rec.promptSv, isSv: true });
+        }
+      }
+    }
   }
-  if (segments.length === 0 && kind === 'video' && fallbackMarkdown) {
+  if (segments.length === 0 && (kind === 'video' || kind === 'image_prompts') && fallbackMarkdown) {
     segments.push({ text: fallbackMarkdown });
   }
   return segments;
@@ -354,8 +363,26 @@ export function lintCampaignOutput(params: {
   const copySegments = extractCopySegments(kind, structured, markdown);
 
   // 1. Invented physical structures when no reference photo is supplied
-  // Check visual fields for video/social/ad/calendar AND customer copy for hooks/body copy (e.g. "boat ride to the island")
-  if (!hasReferencePhoto) {
+  // Check visual fields for video/social/ad/calendar/image_prompts AND customer copy for hooks/body copy (e.g. "boat ride to the island")
+  if (kind === 'image_prompts') {
+    const promptsArr =
+      structured && typeof structured === 'object' && Array.isArray((structured as { prompts?: unknown[] }).prompts)
+        ? (structured as { prompts: Array<Record<string, unknown>> }).prompts
+        : null;
+    if (promptsArr) {
+      promptsArr.forEach((pr, idx) => {
+        if (!pr || typeof pr !== 'object') return;
+        const atmosphereOnly = !hasReferencePhoto || pr.referenceRequired === false;
+        if (!atmosphereOnly) return;
+        const segs: TextSegment[] = [];
+        if (typeof pr.promptEn === 'string') segs.push({ text: pr.promptEn, isSv: false });
+        if (typeof pr.promptSv === 'string') segs.push({ text: pr.promptSv, isSv: true });
+        findStructureIssues(segs, issues, `Image prompt ${idx + 1}`);
+      });
+    } else if (!hasReferencePhoto) {
+      findStructureIssues(visualSegments, issues, 'Image prompt');
+    }
+  } else if (!hasReferencePhoto) {
     if (kind === 'video' || kind === 'social' || kind === 'ad' || kind === 'calendar') {
       findStructureIssues(visualSegments, issues, 'Visual direction');
     }

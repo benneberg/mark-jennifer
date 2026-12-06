@@ -11,6 +11,7 @@ import type {
   Expert,
   ExportPackage,
   Guardrails,
+  ImageAsset,
   LibraryItem,
   ModelInfo,
   ProviderId,
@@ -489,6 +490,45 @@ export async function savePackage(pkg: CampaignPackage): Promise<void> {
 
 export async function deletePackage(id: string): Promise<void> {
   await idbDelete('packages', id);
+}
+
+export async function loadAssets(packageId?: string): Promise<ImageAsset[]> {
+  const all = await idbGetAll<ImageAsset>('assets');
+  const filtered = packageId
+    ? all.filter((a) => !a.packageId || a.packageId === packageId)
+    : all;
+  filtered.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return filtered;
+}
+
+export async function getAssetById(id: string): Promise<ImageAsset | undefined> {
+  return idbGet<ImageAsset>('assets', id);
+}
+
+export async function saveAsset(asset: ImageAsset): Promise<void> {
+  if (!asset.id || !asset.name || !asset.blob) {
+    throw new Error('Asset record must include id, name, and image blob.');
+  }
+  await idbPut('assets', asset);
+}
+
+export async function updateAssetMeta(
+  id: string,
+  patch: Partial<Pick<ImageAsset, 'source' | 'altText' | 'name' | 'packageId'>>
+): Promise<ImageAsset | null> {
+  const existing = await idbGet<ImageAsset>('assets', id);
+  if (!existing) return null;
+  const updated: ImageAsset = {
+    ...existing,
+    ...patch,
+    name: patch.name !== undefined ? patch.name.trim() || existing.name : existing.name,
+  };
+  await idbPut('assets', updated);
+  return updated;
+}
+
+export async function deleteAsset(id: string): Promise<void> {
+  await idbDelete('assets', id);
 }
 
 export interface CachedModelsRecord {

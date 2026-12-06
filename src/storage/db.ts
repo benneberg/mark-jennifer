@@ -71,6 +71,9 @@ export function openDB(): Promise<IDBDatabase> {
     };
     request.onsuccess = () => {
       const db = request.result;
+      db.onclose = () => {
+        dbPromise = null;
+      };
       db.onversionchange = () => {
         db.close();
         dbPromise = null;
@@ -83,6 +86,13 @@ export function openDB(): Promise<IDBDatabase> {
     };
   });
   return dbPromise;
+}
+
+export async function closeDBConnection(): Promise<void> {
+  if (!dbPromise) return;
+  const db = await dbPromise.catch(() => null);
+  dbPromise = null;
+  db?.close();
 }
 
 export async function idbGet<T>(storeName: StoreName, key: IDBValidKey): Promise<T | undefined> {

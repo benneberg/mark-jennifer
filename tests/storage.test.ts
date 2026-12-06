@@ -14,15 +14,20 @@ const {
   buildExportPackage,
   clearAllStudioData,
   createNewChat,
+  deleteAsset,
   ensureSeedData,
+  getAssetById,
+  loadAssets,
   loadExperts,
   loadGuardrails,
   loadLibrary,
   loadMessagesForChat,
   loadSettings,
+  saveAsset,
   saveLibraryItem,
   saveMessage,
   saveSettings,
+  updateAssetMeta,
   updateChat,
   validateImportPackage,
   DEFAULT_SETTINGS,
@@ -35,7 +40,7 @@ const { nowIso } = await import('../src/utils/dates.ts');
 
 const ts = () => nowIso();
 
-test('IndexedDB upgrades cleanly from v1 to v2 while preserving existing records and adding packages store', async () => {
+test('IndexedDB upgrades cleanly from v1 to v3 while preserving existing records and adding packages & assets stores', async () => {
   const { DB_NAME } = await import('../src/constants.ts');
   const { openDB } = await import('../src/storage/db.ts');
 
@@ -82,8 +87,9 @@ test('IndexedDB upgrades cleanly from v1 to v2 while preserving existing records
   });
 
   const upgradedDb = await openDB();
-  assert.equal(upgradedDb.version, 2);
+  assert.equal(upgradedDb.version, 3);
   assert.equal(upgradedDb.objectStoreNames.contains('packages'), true);
+  assert.equal(upgradedDb.objectStoreNames.contains('assets'), true);
 
   const preservedChat = await new Promise<{ id: string; title: string } | undefined>(
     (resolve, reject) => {
@@ -94,6 +100,106 @@ test('IndexedDB upgrades cleanly from v1 to v2 while preserving existing records
     }
   );
   assert.equal(preservedChat?.title, 'Pre-upgrade v1 chat');
+  await clearAllStudioData();
+});
+
+test('IndexedDB upgrades cleanly from v2 to v3 preserving existing packages and supporting ImageAsset CRUD', async () => {
+  const { DB_NAME } = await import('../src/constants.ts');
+  const { closeDBConnection, openDB } = await import('../src/storage/db.ts');
+
+  // Close cached connection and delete DB so we can seed a genuine v2 database
+  await closeDBConnection();
+  await new Promise<void>((resolve, reject) => {
+    const del = indexedDB.deleteDatabase(DB_NAME);
+    del.onsuccess = () => resolve();
+    del.onerror = () => reject(del.error);
+  });
+
+  const v2PkgId = generateId();
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 2);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      const experts = db.createObjectStore('experts', { keyPath: 'id' });
+      experts.createIndex('name', 'name', { unique: false });
+      experts.createIndex('enabled', 'enabled', { unique: false });
+      db.createObjectStore('guardrails', { keyPath: 'id' });
+      const chats = db.createObjectStore('chats', { keyPath: 'id' });
+      chats.createIndex('updatedAt', 'updatedAt', { unique: false });
+      const messages = db.createObjectStore('messages', { keyPath: 'id' });
+      messages.createIndex('chatId', 'chatId', { unique: false });
+      messages.createIndex('chatId_timestamp', ['chatId', 'timestamp'], { unique: false });
+      messages.createIndex('timestamp', 'timestamp', { unique: false });
+      const library = db.createObjectStore('library', { keyPath: 'id' });
+      library.createIndex('type', 'type', { unique: false });
+      library.createIndex('createdAt', 'createdAt', { unique: false });
+      library.createIndex('tags', 'tags', { unique: false, multiEntry: true });
+      db.createObjectStore('settings', { keyPath: 'key' });
+      db.createObjectStore('keys', { keyPath: 'provider' });
+      db.createObjectStore('crypto', { keyPath: 'id' });
+      db.createObjectStore('meta', { keyPath: 'key' });
+      const packages = db.createObjectStore('packages', { keyPath: 'id' });
+      packages.createIndex('updatedAt', 'updatedAt', { unique: false });
+      packages.createIndex('status', 'status', { unique: false });
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction('packages', 'readwrite');
+      tx.objectStore('packages').put({
+        id: v2PkgId,
+        name: 'Pre-upgrade v2 winter pack',
+        status: 'ready',
+        updatedAt: ts(),
+      });
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => reject(tx.error);
+    };
+    req.onerror = () => reject(req.error);
+  });
+
+  const upgraded = await openDB();
+  assert.equal(upgraded.version, 3);
+  assert.equal(upgraded.objectStoreNames.contains('assets'), true);
+
+  const preservedPkg = await new Promise<{ id: string; name: string } | undefined>(
+    (resolve, reject) => {
+      const tx = upgraded.transaction('packages', 'readonly');
+      const getReq = tx.objectStore('packages').get(v2PkgId);
+      getReq.onsuccess = () => resolve(getReq.result as { id: string; name: string } | undefined);
+      getReq.onerror = () => reject(getReq.error);
+    }
+  );
+  assert.equal(preservedPkg?.name, 'Pre-upgrade v2 winter pack');
+
+  const assetId = generateId();
+  const sampleBlob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/png' });
+  await saveAsset({
+    id: assetId,
+    packageId: v2PkgId,
+    name: 'brand-logo',
+    source: 'logo',
+    mime: 'image/png',
+    width: 400,
+    height: 160,
+    blob: sampleBlob,
+    altText: 'Brand monogram',
+    createdAt: ts(),
+  });
+
+  const loadedList = await loadAssets(v2PkgId);
+  assert.equal(loadedList.length, 1);
+  assert.equal(loadedList[0].source, 'logo');
+
+  await updateAssetMeta(assetId, { altText: 'Updated monogram alt', source: 'owner_photo' });
+  const reloaded = await getAssetById(assetId);
+  assert.equal(reloaded?.altText, 'Updated monogram alt');
+  assert.equal(reloaded?.source, 'owner_photo');
+
+  await deleteAsset(assetId);
+  assert.equal(await getAssetById(assetId), undefined);
   await clearAllStudioData();
 });
 

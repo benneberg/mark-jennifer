@@ -288,7 +288,6 @@ export function planToIntake(
   const enabledSpecs = plan.specs.filter((s) => s.enabled);
   const derivedDeliverables: CampaignDeliverableKind[] = [];
   for (const s of enabledSpecs) {
-    if (s.kind === 'image_prompts') continue;
     if (!derivedDeliverables.includes(s.kind)) {
       derivedDeliverables.push(s.kind);
     }

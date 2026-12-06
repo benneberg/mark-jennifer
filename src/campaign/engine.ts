@@ -47,6 +47,7 @@ export const DELIVERABLE_TITLES: Record<CampaignDeliverableKind, string> = {
   video: 'Atmospheric Video Shot List',
   landing: 'Landing Page Copy',
   research: 'Market & Competitor Brief',
+  image_prompts: 'Image Prompts',
 };
 
 export const MAX_RUN_LOG_ENTRIES = 30;
@@ -184,6 +185,20 @@ function buildSchemaShapeInstruction(
   "implications": ["string"],
   "toVerify": ["string"],
   "freshnessNote": "string"
+}`;
+    case 'image_prompts':
+      return `{
+  "schema_type": "image_prompts",
+  "prompts": [{
+    "purpose": "ad | email_header | landing_hero | other",
+    "forVariantIndex": 0,
+    "aspect": "ig_feed_4x5 | tiktok_9x16 | ig_story_9x16 | fb_link_1_91x1 | 16:9 | 1:1",
+    "promptEn": "string",
+    "promptSv": "optional string",
+    "negativePromptEn": "optional string",
+    "referenceRequired": false,
+    "honestyNote": "string"
+  }]
 }`;
   }
 }
@@ -480,8 +495,7 @@ function resolveDeliverableTitle(spec: DeliverableSpec): string {
 function resolveSpecsFromIntake(intake: CampaignIntake): Array<DeliverableSpec & { kind: CampaignDeliverableKind }> {
   if (intake.specs && intake.specs.length > 0) {
     return intake.specs.filter(
-      (s): s is DeliverableSpec & { kind: CampaignDeliverableKind } =>
-        s.enabled && s.kind !== 'image_prompts'
+      (s): s is DeliverableSpec & { kind: CampaignDeliverableKind } => s.enabled
     );
   }
   const deliverablesList =
@@ -554,7 +568,9 @@ function buildDeliverableUserPrompt(params: {
       ? `\nSchedule rules: use valid YYYY-MM-DD dates on or after ${effectiveStart}${endWindowNote}${maxPostsNote}${selectedChannelsNote}.`
       : kind === 'video'
         ? '\nEach shot must use one continuous slow move or static frame, one sensory feeling, and obey the reference-photo rule strictly across scene, camera, lightAndColor, and feeling.'
-        : '';
+        : kind === 'image_prompts'
+          ? '\nImage prompt rules: when referenceRequired is false (default when no owner reference photo is provided), describe ONLY natural atmosphere, water, light, steam, embers, frost, and textures — NEVER mention huts, cabins, buildings, docks, boats, or island silhouettes. Never invent people or physical features not in the supplied description. If referenceRequired is true, include "use your reference photo as image input in your tool" in honestyNote.'
+          : '';
 
   const specBlock = specLines.length
     ? `\n\nHARD SPECIFICATION REQUIREMENTS:\n${specLines.join('\n')}`

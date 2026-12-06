@@ -7,6 +7,7 @@ import type {
   CampaignStrategy,
   DeliverableSpec,
   EmailAudience,
+  ImagePromptItem,
   LanguagePref,
 } from '../types';
 import { getLocalIsoDate, isoWeekKey } from '../utils/dates';
@@ -74,6 +75,10 @@ export interface ResearchDeliverableData {
   implications: string[];
   toVerify: string[];
   freshnessNote: string;
+}
+
+export interface ImagePromptsDeliverableData {
+  prompts: ImagePromptItem[];
 }
 
 export const STRATEGY_JSON_SCHEMA: JsonSchemaNode = {
@@ -333,6 +338,43 @@ export const RESEARCH_JSON_SCHEMA: JsonSchemaNode = {
   },
 };
 
+export const IMAGE_PROMPTS_JSON_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  required: ['prompts'],
+  properties: {
+    prompts: {
+      type: 'array',
+      maxItems: 10,
+      items: {
+        type: 'object',
+        required: ['purpose', 'aspect', 'promptEn', 'referenceRequired', 'honestyNote'],
+        properties: {
+          purpose: { type: 'string', enum: ['ad', 'email_header', 'landing_hero', 'other'] },
+          forVariantIndex: { type: 'integer', minimum: 0, maximum: 10 },
+          aspect: {
+            type: 'string',
+            enum: [
+              'tiktok_9x16',
+              'ig_feed_4x5',
+              'ig_square_1x1',
+              'ig_story_9x16',
+              'fb_feed_4x5',
+              'fb_link_1_91x1',
+              '16:9',
+              '1:1',
+            ],
+          },
+          promptEn: { type: 'string', minLength: 10, maxLength: 900 },
+          promptSv: { type: 'string', minLength: 10, maxLength: 900 },
+          negativePromptEn: { type: 'string', maxLength: 500 },
+          referenceRequired: { type: 'boolean' },
+          honestyNote: { type: 'string', minLength: 5, maxLength: 400 },
+        },
+      },
+    },
+  },
+};
+
 export function getDeliverableSchema(
   kind: CampaignDeliverableKind,
   spec?: DeliverableSpec
@@ -367,6 +409,8 @@ export function getDeliverableSchema(
       return LANDING_JSON_SCHEMA;
     case 'research':
       return RESEARCH_JSON_SCHEMA;
+    case 'image_prompts':
+      return IMAGE_PROMPTS_JSON_SCHEMA;
   }
 }
 
@@ -447,6 +491,7 @@ export function validateParsedPayload(
     'shots',
     'sections',
     'findings',
+    'prompts',
     'phases',
     'rankedChannels',
     'messagePillars',
@@ -603,6 +648,14 @@ export function validateLanguageSeparation(
       });
     }
     checkLanguagePair('$.cta', obj.ctaSv, obj.ctaEn, errors);
+  } else if (kind === 'image_prompts' && Array.isArray(obj.prompts)) {
+    obj.prompts.forEach((p, idx) => {
+      if (!p || typeof p !== 'object') return;
+      const rec = p as Record<string, unknown>;
+      if (typeof rec.promptSv === 'string' && rec.promptSv.trim()) {
+        checkLanguagePair(`$.prompts[${idx}].prompt`, rec.promptSv, rec.promptEn, errors);
+      }
+    });
   }
 
   return errors;
@@ -752,6 +805,36 @@ export function formatDeliverableMarkdown(kind: CampaignDeliverableKind, data: u
       '',
       `**CTA:** SV: ${l.ctaSv} | EN: ${l.ctaEn}`,
     ].join('\n\n');
+  }
+
+  if (kind === 'image_prompts') {
+    const prompts = (data as { prompts?: ImagePromptItem[] }).prompts ?? [];
+    return prompts
+      .map((p, idx) => {
+        const slotLabel =
+          p.purpose === 'ad' && p.forVariantIndex !== undefined
+            ? `Ad Variant ${p.forVariantIndex + 1}`
+            : p.purpose === 'landing_hero'
+              ? 'Landing Page Hero'
+              : p.purpose === 'email_header'
+                ? 'Email Header'
+                : 'Campaign Visual';
+        return [
+          `### Image Prompt ${idx + 1}: ${slotLabel} (${p.aspect})`,
+          `**Prompt (EN):** ${p.promptEn}`,
+          p.promptSv ? `**Prompt (SV):** ${p.promptSv}` : '',
+          p.negativePromptEn ? `**Negative prompt (EN):** ${p.negativePromptEn}` : '',
+          `**Reference required:** ${
+            p.referenceRequired
+              ? 'yes — use your reference photo as image input in your tool'
+              : 'no (atmosphere only)'
+          }`,
+          `**Honesty note:** ${p.honestyNote}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+      })
+      .join('\n\n---\n\n');
   }
 
   const r = data as ResearchDeliverableData;

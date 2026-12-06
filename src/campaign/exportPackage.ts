@@ -219,7 +219,9 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-export function createZipBytes(files: Array<{ name: string; content: string }>): Uint8Array {
+export function createZipBytes(
+  files: Array<{ name: string; content: string | Uint8Array }>
+): Uint8Array {
   const encoder = new TextEncoder();
   const localChunks: Uint8Array[] = [];
   const centralChunks: Uint8Array[] = [];
@@ -227,7 +229,8 @@ export function createZipBytes(files: Array<{ name: string; content: string }>):
 
   for (const file of files) {
     const nameBytes = encoder.encode(file.name);
-    const dataBytes = encoder.encode(file.content);
+    const dataBytes =
+      typeof file.content === 'string' ? encoder.encode(file.content) : file.content;
     const crc = crc32(dataBytes);
 
     const localHeader = new Uint8Array(30 + nameBytes.length);
