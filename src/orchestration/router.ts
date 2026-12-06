@@ -18,7 +18,7 @@ export function detectCampaignIntent(
   if (!text) return null;
 
   const isBookingOrCampaign =
-    /\b(bookings?|bokningar|fill\s+(?:the\s+)?(?:nights|weekends|calendar|dates)|(?:season|winter|vinter)\s+is\s+(?:dead|slow|quiet)|need\s+guests|launch\s+(?:a\s+)?campaign|kampanj|off[- ]?season\s+push|summer\s+push)\b/i.test(
+    /\b(bookings?|bokningar|fill\s+(?:the\s+)?(?:nights|weekends|calendar|dates)|(?:season|winter|vinter)\s+is\s+(?:dead|slow|quiet)|need\s+guests|(?:launch|start|create|new)\s+(?:a\s+)?(?:new\s+)?campaign|ny\s+kampanj|kampanj|off[- ]?season\s+push|summer\s+push|reuse\s+(?:the\s+)?(?:tone|offer))\b/i.test(
       text
     );
 

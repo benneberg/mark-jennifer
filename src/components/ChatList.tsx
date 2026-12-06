@@ -14,6 +14,7 @@ import type {
 } from '../types';
 import { formatTime } from '../utils/dates';
 import { SafeMarkdown } from '../utils/markdown';
+import { EditProposalCard } from './EditProposalCard';
 import { EyeEmblem } from './EyeEmblem';
 import { PlanCard } from './PlanCard';
 
@@ -46,6 +47,8 @@ interface ChatListProps {
   onConfirmPlan?: (pkgId: string) => void;
   onOpenPackage?: (pkgId: string) => void;
   onOpenPlanAdvanced?: (plan: CampaignPlan) => void;
+  onApplyEditProposal?: (msg: ChatMessage) => void;
+  onDismissEditProposal?: (msg: ChatMessage) => void;
   onSaveToLibrary: (
     msg: ChatMessage,
     payload: { title: string; type: LibraryItemType; tags: string[] }
@@ -76,6 +79,8 @@ export function ChatList({
   onConfirmPlan,
   onOpenPackage,
   onOpenPlanAdvanced,
+  onApplyEditProposal,
+  onDismissEditProposal,
   onSaveToLibrary,
   onErrorAction,
   onContinue,
@@ -311,6 +316,25 @@ export function ChatList({
                 </article>
               );
             }
+          }
+
+          if (msg.kind === 'edit_proposal' && msg.editProposal) {
+            const proposal = msg.editProposal;
+            return (
+              <article key={msg.id} className="flex flex-col items-start gap-1.5">
+                <EditProposalCard
+                  proposal={proposal}
+                  onApply={() => onApplyEditProposal?.(msg)}
+                  onDismiss={() => onDismissEditProposal?.(msg)}
+                  onOpenPackage={onOpenPackage ? () => onOpenPackage(proposal.packageId) : undefined}
+                />
+                <div className="px-2 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[var(--text-faint)]">
+                  <span className="text-[var(--text-muted)]">Jennifer</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono-tabular">{formatTime(msg.timestamp)}</span>
+                </div>
+              </article>
+            );
           }
 
           return (

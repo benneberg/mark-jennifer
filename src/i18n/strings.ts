@@ -182,4 +182,54 @@ export const STRINGS = {
     outreachManifestBlockedHint:
       'Confirm outreach consent on B2B/outreach email(s) below before exporting ZIP.',
   },
+  landing: {
+    languageToggle: 'Landing page language',
+    svLabel: 'Swedish (SV)',
+    enLabel: 'English (EN)',
+    modeToggle: 'WordPress output mode',
+    gutenbergMode: 'Gutenberg blocks (editable)',
+    htmlBlockMode: 'Custom HTML block',
+    previewViewportLabel: 'Preview width',
+    mobileWidth: 'Mobile (375 px)',
+    desktopWidth: 'Desktop',
+    heroImageLabel: 'Hero image',
+    placeholderOption: 'Placeholder ({{HERO_IMAGE_URL}})',
+    embedBase64Toggle: 'Embed selected photo as Base64',
+    base64SizeWarning: (kb: number) =>
+      `Embedded photo is ${kb} kB (> 300 kB). Uploading the photo to WordPress Media Library and using {{HERO_IMAGE_URL}} keeps your page faster.`,
+    previewHeading: 'Sandboxed preview',
+    codeHeading: 'WordPress markup',
+    showCode: 'Show markup',
+    hideCode: 'Hide markup',
+    copyMarkup: 'Copy markup',
+    copied: 'Copied markup',
+    downloadMarkup: (ext: string) => `Download ${ext}`,
+    wpInstructions:
+      'In WordPress: paste Gutenberg blocks into the block Code Editor (recommended so you can edit text directly), or add a Custom HTML block and paste the HTML fragment. If custom styles disappear in Custom HTML, your role may not be allowed to use unfiltered HTML — ask an administrator, or use the editable Gutenberg block version.',
+    placeholderNote:
+      'Images default to {{HERO_IMAGE_URL}}. Upload your hero image to WordPress Media Library and swap the URL.',
+  },
+  zipExport: {
+    includeOriginalImages: 'Include original images in ZIP',
+    includeOriginalImagesNote:
+      'Bundles original photos/logos used in your creatives under images/originals/ (larger download).',
+    renderingCreatives: 'Preparing creatives & building ZIP…',
+  },
+  followUp: {
+    editProposalHeading: 'Proposed change — review before applying',
+    beforeLabel: 'Before',
+    afterLabel: 'After',
+    applyButton: 'Apply changes',
+    appliedBadge: 'Applied to package',
+    dismissButton: 'Dismiss',
+    dismissedBadge: 'Dismissed',
+    undoHint: 'Previous version stays in deliverable history so you can undo anytime.',
+    openInPackageButton: 'Open package',
+    lineageVersion: (v: number) => `v${v}`,
+    lineageRevisionOf: (parentName: string) => `Continuation of "${parentName}"`,
+    lineageRelatedTo: (parentName: string) => `Related to "${parentName}"`,
+    ambiguousTargetPrefix: 'Which deliverable should I edit? Reply with its number or name:',
+    noDeliverableFound:
+      'I could not find a matching deliverable in your active campaign package. Name the channel or item (for example "email 2" or "ad 3").',
+  },
 } as const;

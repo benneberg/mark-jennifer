@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import {
-  buildCompletePackageZip,
+  buildCompletePackageZipAsync,
   buildPackageHandbookMarkdown,
   buildVideoPromptPack,
   calendarToICS,
@@ -34,7 +34,11 @@ import {
   requiresOutreachConsentConfirmation,
 } from '../campaign/renderEmail';
 import { computeReviewCounts } from '../campaign/review';
-import type { AdVariantItem, EmailDeliverableData } from '../campaign/schemas';
+import type {
+  AdVariantItem,
+  EmailDeliverableData,
+  LandingDeliverableData,
+} from '../campaign/schemas';
 import type {
   AdFormatId,
   BusinessProfile,
@@ -58,6 +62,7 @@ import { ConfirmModal } from './ConfirmModal';
 import { CreativeEditor } from './CreativeEditor';
 import { DeliverableComments } from './DeliverableComments';
 import { EmailExportPanel } from './EmailExportPanel';
+import { LandingExport } from './LandingExport';
 
 interface PackageViewProps {
   packages: CampaignPackage[];
@@ -206,6 +211,8 @@ export function PackageView({
   const [tweakNote, setTweakNote] = useState('');
   const [overrideOpenId, setOverrideOpenId] = useState<string | null>(null);
   const [overrideReasonInput, setOverrideReasonInput] = useState('');
+  const [includeOriginalImages, setIncludeOriginalImages] = useState(false);
+  const [exportingZip, setExportingZip] = useState(false);
   const [assetLibraryOpen, setAssetLibraryOpen] = useState(false);
   const [creativeTarget, setCreativeTarget] = useState<{
     adDeliverable: CampaignDeliverable;
@@ -385,6 +392,9 @@ export function PackageView({
           {packages.map((pkg) => {
             const isSelected = pkg.id === activePkg.id;
             const pkgDone = pkg.checklist.filter((c) => c.done).length;
+            const parentPkg = pkg.parentPackageId
+              ? packages.find((p) => p.id === pkg.parentPackageId)
+              : undefined;
             return (
               <button
                 key={pkg.id}
@@ -397,7 +407,14 @@ export function PackageView({
                 }`}
               >
                 <div className="flex items-center justify-between gap-1.5">
-                  <div className="text-sm font-medium text-[var(--text)] truncate">{pkg.name}</div>
+                  <div className="text-sm font-medium text-[var(--text)] truncate">
+                    {pkg.name}
+                    {pkg.revisionOf && pkg.revisionOf > 1 ? (
+                      <span className="ml-1.5 text-[11px] font-mono-tabular text-[var(--text-muted)]">
+                        · {STRINGS.followUp.lineageVersion(pkg.revisionOf)}
+                      </span>
+                    ) : null}
+                  </div>
                   {(pkg.status !== 'ready' && pkg.status !== 'delivered') && (
                     <span className="text-[10px] font-mono-tabular uppercase px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--tangerine)] shrink-0">
                       {pkg.status === 'draft' && pkg.plan?.status === 'proposed' ? 'proposal' : pkg.status}
@@ -407,6 +424,13 @@ export function PackageView({
                 <div className="mt-1 text-[11px] font-mono-tabular text-[var(--text-faint)]">
                   {pkg.intake.dateWindow} · {pkgDone}/{pkg.checklist.length} done
                 </div>
+                {parentPkg && (
+                  <div className="mt-0.5 text-[10px] text-[var(--text-faint)] truncate">
+                    {pkg.relation === 'new_related'
+                      ? STRINGS.followUp.lineageRelatedTo(parentPkg.name)
+                      : STRINGS.followUp.lineageRevisionOf(parentPkg.name)}
+                  </div>
+                )}
               </button>
             );
           })}
@@ -423,6 +447,11 @@ export function PackageView({
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-2xl sm:text-[28px] font-light tracking-[-0.02em] text-[var(--text)]">
                     {activePkg.name}
+                    {activePkg.revisionOf && activePkg.revisionOf > 1 ? (
+                      <span className="ml-2 text-sm font-mono-tabular text-[var(--text-muted)]">
+                        {STRINGS.followUp.lineageVersion(activePkg.revisionOf)}
+                      </span>
+                    ) : null}
                   </h1>
                   {(activePkg.status === 'partial' ||
                     activePkg.status === 'failed' ||
@@ -442,6 +471,23 @@ export function PackageView({
                   <span aria-hidden="true">·</span>
                   <span>Updated {formatDateTime(activePkg.updatedAt)}</span>
                 </div>
+                {(() => {
+                  const parentPkg = activePkg.parentPackageId
+                    ? packages.find((p) => p.id === activePkg.parentPackageId)
+                    : undefined;
+                  if (!parentPkg) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onSelectPackage(parentPkg.id)}
+                      className="text-xs text-[var(--tangerine)] hover:underline underline-offset-4"
+                    >
+                      {activePkg.relation === 'new_related'
+                        ? STRINGS.followUp.lineageRelatedTo(parentPkg.name)
+                        : STRINGS.followUp.lineageRevisionOf(parentPkg.name)}
+                    </button>
+                  );
+                })()}
               </div>
 
               <div className="flex items-center gap-1.5 text-xs font-medium">
@@ -504,7 +550,11 @@ export function PackageView({
 
               <button
                 type="button"
-                disabled={reviewCounts.approved === 0 || unconfirmedOutreachApproved.length > 0}
+                disabled={
+                  exportingZip ||
+                  reviewCounts.approved === 0 ||
+                  unconfirmedOutreachApproved.length > 0
+                }
                 title={
                   reviewCounts.approved === 0
                     ? STRINGS.review.exportApprovedHint
@@ -512,23 +562,36 @@ export function PackageView({
                       ? STRINGS.email.outreachManifestBlockedHint
                       : undefined
                 }
-                onClick={() => {
-                  const zip = buildCompletePackageZip(activePkg, businessProfile, {
-                    scope: 'approved',
-                    enforceOutreachConsent: true,
-                  });
-                  triggerBlobDownload(zip.filename, new Uint8Array(zip.bytes), 'application/zip');
-                  onNotify(`Downloaded ${zip.filename}.`, 'success');
+                onClick={async () => {
+                  setExportingZip(true);
+                  try {
+                    const zip = await buildCompletePackageZipAsync(activePkg, businessProfile, {
+                      scope: 'approved',
+                      enforceOutreachConsent: true,
+                      assets,
+                      includeOriginalImages,
+                    });
+                    triggerBlobDownload(zip.filename, new Uint8Array(zip.bytes), 'application/zip');
+                    onNotify(`Downloaded ${zip.filename}.`, 'success');
+                  } catch (err) {
+                    onNotify(
+                      err instanceof Error ? err.message : 'Failed to build ZIP package.',
+                      'danger'
+                    );
+                  } finally {
+                    setExportingZip(false);
+                  }
                 }}
                 className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full bg-[var(--lime)] hover:bg-[var(--lime-hover)] text-[#181817] shadow-[var(--shadow)] disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Archive className="w-4 h-4" />
-                <span>{STRINGS.review.exportApprovedOnly}</span>
+                <span>{exportingZip ? STRINGS.zipExport.renderingCreatives : STRINGS.review.exportApprovedOnly}</span>
               </button>
 
               <button
                 type="button"
                 disabled={
+                  exportingZip ||
                   hasUnresolvedErrors ||
                   activePkg.deliverables.length === 0 ||
                   unconfirmedOutreachAll.length > 0
@@ -542,13 +605,25 @@ export function PackageView({
                         ? STRINGS.email.outreachManifestBlockedHint
                         : STRINGS.review.exportAllDraftNote
                 }
-                onClick={() => {
-                  const zip = buildCompletePackageZip(activePkg, businessProfile, {
-                    scope: 'all',
-                    enforceOutreachConsent: true,
-                  });
-                  triggerBlobDownload(zip.filename, new Uint8Array(zip.bytes), 'application/zip');
-                  onNotify(`Downloaded ${zip.filename}.`, 'success');
+                onClick={async () => {
+                  setExportingZip(true);
+                  try {
+                    const zip = await buildCompletePackageZipAsync(activePkg, businessProfile, {
+                      scope: 'all',
+                      enforceOutreachConsent: true,
+                      assets,
+                      includeOriginalImages,
+                    });
+                    triggerBlobDownload(zip.filename, new Uint8Array(zip.bytes), 'application/zip');
+                    onNotify(`Downloaded ${zip.filename}.`, 'success');
+                  } catch (err) {
+                    onNotify(
+                      err instanceof Error ? err.message : 'Failed to build ZIP package.',
+                      'danger'
+                    );
+                  } finally {
+                    setExportingZip(false);
+                  }
                 }}
                 className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full glass-surface border border-[var(--border)] text-[var(--text)] hover:border-[var(--border-strong)] disabled:opacity-40 disabled:cursor-not-allowed"
               >
@@ -643,6 +718,21 @@ export function PackageView({
                 <span>Delete</span>
               </button>
             </div>
+
+            {activePkg.deliverables.length > 0 && assets.length > 0 && (
+              <label className="inline-flex items-center gap-2 text-xs text-[var(--text-muted)] cursor-pointer select-none pt-1">
+                <input
+                  type="checkbox"
+                  checked={includeOriginalImages}
+                  onChange={(e) => setIncludeOriginalImages(e.target.checked)}
+                  className="w-4 h-4 accent-[#181817] dark:accent-[#EBEE2C]"
+                />
+                <span>{STRINGS.zipExport.includeOriginalImages}</span>
+                <span className="text-[11px] text-[var(--text-faint)] hidden sm:inline">
+                  — {STRINGS.zipExport.includeOriginalImagesNote}
+                </span>
+              </label>
+            )}
 
             {activePkg.deliverables.length > 0 && (
               <div
@@ -1190,6 +1280,23 @@ export function PackageView({
                           content,
                           'text/plain;charset=utf-8'
                         );
+                        onNotify(`Downloaded ${filename}.`, 'success');
+                      }}
+                    />
+                  ) : d.kind === 'landing' &&
+                    d.structured &&
+                    typeof d.structured === 'object' ? (
+                    <LandingExport
+                      deliverable={d}
+                      data={d.structured as Partial<LandingDeliverableData>}
+                      intake={activePkg.intake}
+                      businessProfile={businessProfile}
+                      assets={assets}
+                      defaultLanguage={defaultLanguage}
+                      onOpenAssetLibrary={() => setAssetLibraryOpen(true)}
+                      onCopy={onCopy}
+                      onDownload={(filename, content, mime) => {
+                        triggerBlobDownload(filename, content, mime);
                         onNotify(`Downloaded ${filename}.`, 'success');
                       }}
                     />

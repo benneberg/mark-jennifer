@@ -203,6 +203,9 @@ export default function App() {
     onProposePlan: campaigns.proposePlanPackage,
     onEditPlan: campaigns.editProposedPlan,
     onConfirmPlan: campaigns.confirmAndGeneratePlan,
+    onProposeDeliverableEdit: campaigns.proposeDeliverableEdit,
+    onApplyDeliverableEdit: campaigns.applyDeliverableEditProposal,
+    onCreateRevisionPackage: campaigns.createRevisionPackage,
     pushToast,
     addDebugEntry,
   });
@@ -260,6 +263,8 @@ export default function App() {
     handleDeleteChat,
     handleContinueMessage,
     handleErrorAction,
+    handleApplyEditProposal,
+    handleDismissEditProposal,
   } = chat;
 
   // Sync theme to <html> and mobile theme-color meta
@@ -708,6 +713,12 @@ export default function App() {
                     planToIntake(plan, businessProfile, settings.language, linked?.intake)
                   );
                   setWizardOpen(true);
+                }}
+                onApplyEditProposal={(msg) => {
+                  void handleApplyEditProposal(msg);
+                }}
+                onDismissEditProposal={(msg) => {
+                  void handleDismissEditProposal(msg);
                 }}
                 onSaveToLibrary={handleSaveToLibrary}
                 onErrorAction={handleErrorAction}

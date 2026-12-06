@@ -43,12 +43,15 @@ export function buildActivePackageBlock(pkg?: CampaignPackage | null): string {
   if (!pkg) return '';
   const doneCount = pkg.checklist.filter((t) => t.done).length;
   const deliverableLines = pkg.deliverables
-    .map(
-      (d) =>
-        `  <deliverable kind="${d.kind}" status="${d.status}" step="${d.step ?? 'ready'}" title="${escapeAttrXml(
-          d.title
-        )}">\n${escapeFactXml((d.markdown || '[Pending]').slice(0, 1200))}\n  </deliverable>`
-    )
+    .map((d) => {
+      const cap = d.status === 'approved' ? 1200 : 450;
+      const body = (d.markdown || '[Pending]').slice(0, cap);
+      return `  <deliverable id="${escapeAttrXml(d.id)}" kind="${d.kind}" approved="${
+        d.status === 'approved' ? 'true' : 'false'
+      }" status="${d.status}" step="${d.step ?? 'ready'}" title="${escapeAttrXml(
+        d.title
+      )}">\n${escapeFactXml(body)}\n  </deliverable>`;
+    })
     .join('\n');
   const spineLines = [
     pkg.strategy.primaryOffer
@@ -67,10 +70,20 @@ export function buildActivePackageBlock(pkg?: CampaignPackage | null): string {
     .filter(Boolean)
     .join('\n');
 
+  const lineageTag =
+    pkg.revisionOf || pkg.parentPackageId || pkg.relation
+      ? `  <lineage revision="${pkg.revisionOf ?? 1}"${
+          pkg.relation ? ` relation="${pkg.relation}"` : ''
+        }${pkg.parentPackageId ? ` parent_id="${escapeAttrXml(pkg.parentPackageId)}"` : ''}/>\n`
+      : '';
+  const creativesTag = pkg.creatives?.length
+    ? `  <saved_creatives count="${pkg.creatives.length}"/>\n`
+    : '';
+
   return `<active_campaign_package>
   <name>${escapeFactXml(pkg.name)}</name>
   <status>${pkg.status}</status>
-  <window>${escapeFactXml(pkg.intake.dateWindow)}</window>
+${lineageTag}${creativesTag}  <window>${escapeFactXml(pkg.intake.dateWindow)}</window>
   <offer>${escapeFactXml(pkg.intake.coreOffer)}${pkg.intake.priceAnchor ? ` (${escapeFactXml(pkg.intake.priceAnchor)})` : ''}</offer>
   <budget>${escapeFactXml(pkg.intake.budgetCeiling)}</budget>
   <capacity>${escapeFactXml(pkg.intake.hoursPerWeek)} · ${escapeFactXml(pkg.intake.openNightsOrCapacity)}</capacity>

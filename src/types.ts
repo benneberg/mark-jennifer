@@ -87,13 +87,29 @@ export interface Chat {
   sessionFacts?: SessionFacts;
 }
 
+export interface DeliverableEditProposal {
+  id: string;
+  packageId: string;
+  deliverableId: string;
+  deliverableTitle: string;
+  instruction: string;
+  beforeMarkdown: string;
+  afterMarkdown: string;
+  afterStructured: unknown;
+  afterLintIssues: HonestyLintIssue[];
+  afterRepaired: boolean;
+  status: 'pending' | 'applied' | 'dismissed';
+  createdAt: string;
+}
+
 export interface ChatMessage {
   id: string;
   chatId: string;
   role: MessageRole;
   expertName?: string;
-  kind?: 'text' | 'plan';
+  kind?: 'text' | 'plan' | 'edit_proposal';
   planId?: string;
+  editProposal?: DeliverableEditProposal;
   content: string;
   timestamp: string;
   status?: MessageStatus;
@@ -484,6 +500,9 @@ export interface CampaignPackage {
   };
   runLog?: CampaignRunStepLog[];
   sourceChatId?: string;
+  parentPackageId?: string;
+  revisionOf?: number;
+  relation?: 'revision' | 'new_related';
   createdAt: string;
   updatedAt: string;
 }

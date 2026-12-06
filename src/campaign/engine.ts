@@ -812,6 +812,16 @@ export async function generateCampaignPackage(params: {
   businessProfile: BusinessProfile;
   sourceChatId?: string;
   existingPackageId?: string;
+  packageName?: string;
+  lineage?: {
+    parentPackageId?: string;
+    revisionOf?: number;
+    relation?: 'revision' | 'new_related';
+  };
+  creatives?: import('../types').CreativeSpec[];
+  preserveApprovedDeliverables?: CampaignDeliverable[];
+  existingStrategy?: CampaignStrategy;
+  existingChecklist?: CampaignChecklistTask[];
   plan?: CampaignPlan;
   concurrency?: number;
   signal: AbortSignal;
@@ -825,6 +835,12 @@ export async function generateCampaignPackage(params: {
     businessProfile,
     sourceChatId,
     existingPackageId,
+    packageName,
+    lineage,
+    creatives,
+    preserveApprovedDeliverables,
+    existingStrategy,
+    existingChecklist,
     plan,
     concurrency,
     signal,
@@ -842,48 +858,84 @@ export async function generateCampaignPackage(params: {
   }
 
   const resolvedSpecs = resolveSpecsFromIntake(intake);
-  const totalSteps = 1 + resolvedSpecs.length;
+  const reuseExistingStrategy =
+    lineage?.relation === 'revision' &&
+    Boolean(existingStrategy && existingStrategy.rankedChannels.length > 0);
+  const totalSteps = (reuseExistingStrategy ? 0 : 1) + resolvedSpecs.length;
   const systemPrompt = buildEngineSystemPrompt({ guardrails, businessProfile, intake });
   const intakeJson = JSON.stringify(intake, null, 2);
 
-  // Step 1: Strategy + Campaign Spine
-  onProgress?.('Building campaign strategy & spine…', 1, totalSteps);
-  const strategyRes = await runStructuredJsonWithRepair<CampaignStrategy>({
-    providerId: settings.provider,
-    modelId,
-    systemPrompt,
-    userPrompt: `Build the campaign strategy JSON (including the unified Campaign Spine: primaryOffer, primaryCta, messagePillars, keyDates, forbiddenClaims) for this intake:\n${intakeJson}\n\nRequired JSON schema shape:\n${buildSchemaShapeInstruction('strategy')}\n\nKeep channel ranking realistic for ${intake.hoursPerWeek} and budget "${intake.budgetCeiling}" (owned channels #1 if budget is tight or zero).`,
-    schema: STRATEGY_JSON_SCHEMA,
-    temperature: 0.25,
-    maxTokens: STRATEGY_MAX_TOKENS,
-    signal,
-    lintFn: (s) =>
-      lintCampaignOutput({
-        kind: 'strategy',
-        markdown: formatStrategyMarkdown(s),
-        structured: s,
-        intake,
-        businessProfile,
-        guardrails,
-      }),
-    onRetryWait: (waitMs) =>
-      onProgress?.(`Rate-limit pause — resuming in ${Math.ceil(waitMs / 1000)}s…`, 1, totalSteps),
-  });
+  let strategy: CampaignStrategy;
+  let strategyLintIssues: HonestyLintIssue[];
+  let checklist: CampaignChecklistTask[];
+  let strategyLog: CampaignRunStepLog | null = null;
 
-  const strategy = strategyRes.data;
-  const checklist: CampaignChecklistTask[] = [];
-  for (const phase of strategy.phases) {
-    for (const taskText of phase.tasks) {
-      checklist.push({
-        id: generateId(),
-        phase: `${phase.title} (${phase.timing})`,
-        text: taskText,
-        done: false,
-      });
+  if (reuseExistingStrategy && existingStrategy) {
+    strategy = existingStrategy;
+    strategyLintIssues = lintCampaignOutput({
+      kind: 'strategy',
+      markdown: formatStrategyMarkdown(strategy),
+      structured: strategy,
+      intake,
+      businessProfile,
+      guardrails,
+    });
+    checklist = existingChecklist ? [...existingChecklist] : [];
+  } else {
+    // Step 1: Strategy + Campaign Spine
+    onProgress?.('Building campaign strategy & spine…', 1, Math.max(1, totalSteps));
+    const strategyRes = await runStructuredJsonWithRepair<CampaignStrategy>({
+      providerId: settings.provider,
+      modelId,
+      systemPrompt,
+      userPrompt: `Build the campaign strategy JSON (including the unified Campaign Spine: primaryOffer, primaryCta, messagePillars, keyDates, forbiddenClaims) for this intake:\n${intakeJson}\n\nRequired JSON schema shape:\n${buildSchemaShapeInstruction('strategy')}\n\nKeep channel ranking realistic for ${intake.hoursPerWeek} and budget "${intake.budgetCeiling}" (owned channels #1 if budget is tight or zero).`,
+      schema: STRATEGY_JSON_SCHEMA,
+      temperature: 0.25,
+      maxTokens: STRATEGY_MAX_TOKENS,
+      signal,
+      lintFn: (s) =>
+        lintCampaignOutput({
+          kind: 'strategy',
+          markdown: formatStrategyMarkdown(s),
+          structured: s,
+          intake,
+          businessProfile,
+          guardrails,
+        }),
+      onRetryWait: (waitMs) =>
+        onProgress?.(`Rate-limit pause — resuming in ${Math.ceil(waitMs / 1000)}s…`, 1, totalSteps),
+    });
+
+    strategy = strategyRes.data;
+    strategyLintIssues = strategyRes.lintIssues;
+    checklist = [];
+    for (const phase of strategy.phases) {
+      for (const taskText of phase.tasks) {
+        checklist.push({
+          id: generateId(),
+          phase: `${phase.title} (${phase.timing})`,
+          text: taskText,
+          done: false,
+        });
+      }
     }
+    strategyLog = {
+      step: 'strategy',
+      model: modelId,
+      attempts: strategyRes.attempts,
+      firstPassValid: strategyRes.firstPassValid,
+      lintCodes: strategyRes.lintIssues.map((i) => i.code),
+      durationMs: strategyRes.durationMs,
+      ...(strategyRes.promptTokens !== undefined ? { promptTokens: strategyRes.promptTokens } : {}),
+      ...(strategyRes.completionTokens !== undefined
+        ? { completionTokens: strategyRes.completionTokens }
+        : {}),
+      status: 'ready',
+    };
   }
 
   const ts = nowIso();
+  const preserved = (preserveApprovedDeliverables ?? []).map((d) => ({ ...d }));
   const pendingDeliverables: CampaignDeliverable[] = resolvedSpecs.map((spec) => ({
     id: generateId(),
     specId: spec.id,
@@ -900,23 +952,12 @@ export async function generateCampaignPackage(params: {
     createdAt: ts,
   }));
 
-  const strategyLog: CampaignRunStepLog = {
-    step: 'strategy',
-    model: modelId,
-    attempts: strategyRes.attempts,
-    firstPassValid: strategyRes.firstPassValid,
-    lintCodes: strategyRes.lintIssues.map((i) => i.code),
-    durationMs: strategyRes.durationMs,
-    ...(strategyRes.promptTokens !== undefined ? { promptTokens: strategyRes.promptTokens } : {}),
-    ...(strategyRes.completionTokens !== undefined
-      ? { completionTokens: strategyRes.completionTokens }
-      : {}),
-    status: 'ready',
-  };
+  const allDeliverables = [...preserved, ...pendingDeliverables];
+  const indicesToRun = pendingDeliverables.map((_, i) => preserved.length + i);
 
   const skeletonPkg: CampaignPackage = {
     id: existingPackageId ?? generateId(),
-    name: `${intake.goal} — ${intake.coreOffer.slice(0, 44)}`,
+    name: packageName || `${intake.goal} — ${intake.coreOffer.slice(0, 44)}`,
     status: 'generating',
     intake: {
       ...intake,
@@ -926,10 +967,14 @@ export async function generateCampaignPackage(params: {
     ...(plan ? { plan: { ...plan, status: 'generating' as const } } : {}),
     strategy,
     checklist,
-    deliverables: pendingDeliverables,
-    lintSummary: computeLintSummary(strategyRes.lintIssues, []),
-    runLog: [strategyLog],
+    deliverables: allDeliverables,
+    ...(creatives?.length ? { creatives } : {}),
+    lintSummary: computeLintSummary(strategyLintIssues, preserved),
+    runLog: strategyLog ? [strategyLog] : [],
     ...(sourceChatId ? { sourceChatId } : {}),
+    ...(lineage?.parentPackageId ? { parentPackageId: lineage.parentPackageId } : {}),
+    ...(lineage?.revisionOf ? { revisionOf: lineage.revisionOf } : {}),
+    ...(lineage?.relation ? { relation: lineage.relation } : {}),
     createdAt: plan?.createdAt ?? ts,
     updatedAt: ts,
   };
@@ -938,14 +983,19 @@ export async function generateCampaignPackage(params: {
 
   const finishedPkg = await executeDeliverablePool({
     pkg: skeletonPkg,
-    indicesToRun: pendingDeliverables.map((_, i) => i),
+    indicesToRun,
     settings,
     guardrails,
     businessProfile,
     concurrency,
     signal,
-    strategyLintIssues: strategyRes.lintIssues,
-    onProgress: (label, done, total) => onProgress?.(label, done + 1, total + 1),
+    strategyLintIssues,
+    onProgress: (label, done, total) =>
+      onProgress?.(
+        label,
+        reuseExistingStrategy ? done : done + 1,
+        reuseExistingStrategy ? total : total + 1
+      ),
     onUpdate,
   });
 

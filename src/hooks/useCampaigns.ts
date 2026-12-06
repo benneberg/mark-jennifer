@@ -20,6 +20,10 @@ import {
   hasUnresolvedComments,
   toggleDeliverableCommentResolved,
 } from '../campaign/review';
+import {
+  applyProposedDeliverableEdit,
+  buildRevisionPackageFromSource,
+} from '../campaign/followUp';
 import { importImageFile } from '../media/importImage';
 import { formatStrategyMarkdown, type AdVariantItem, type LandingDeliverableData } from '../campaign/schemas';
 import { STRINGS } from '../i18n/strings';
@@ -42,6 +46,7 @@ import type {
   CreativeSpec,
   DebugEntry,
   DeliverableComment,
+  DeliverableEditProposal,
   Guardrails,
   ImageAsset,
   ImageAssetSource,
@@ -49,6 +54,7 @@ import type {
   ToastItem,
 } from '../types';
 import { nowIso } from '../utils/dates';
+import { generateId } from '../utils/id';
 
 interface UseCampaignsParams {
   settings: AppSettings;
@@ -259,14 +265,20 @@ export function useCampaigns({
     async (
       plan: CampaignPlan,
       sourceChatId?: string,
-      intakeOverrides?: Partial<CampaignIntake>
+      intakeOverrides?: Partial<CampaignIntake>,
+      lineage?: {
+        parentPackageId?: string;
+        revisionOf?: number;
+        relation?: 'revision' | 'new_related';
+      }
     ): Promise<CampaignPackage> => {
       const draftPkg = buildDraftPackageFromPlan(
         plan,
         businessProfile,
         sourceChatId,
         settings.language,
-        intakeOverrides
+        intakeOverrides,
+        lineage
       );
       await upsertPackage(draftPkg);
       return draftPkg;
@@ -361,6 +373,7 @@ export function useCampaigns({
       setPkgProgressLabel('Starting Campaign Package Engine…');
 
       try {
+        const isRevision = target.relation === 'revision';
         const pkg = await generateCampaignPackage({
           intake,
           settings,
@@ -368,6 +381,21 @@ export function useCampaigns({
           businessProfile,
           sourceChatId: sourceChatId ?? target.sourceChatId,
           existingPackageId: pkgId,
+          ...(isRevision ? { packageName: target.name } : {}),
+          ...(target.parentPackageId || target.revisionOf || target.relation
+            ? {
+                lineage: {
+                  parentPackageId: target.parentPackageId,
+                  revisionOf: target.revisionOf,
+                  relation: target.relation,
+                },
+              }
+            : {}),
+          ...(isRevision && target.creatives?.length ? { creatives: target.creatives } : {}),
+          ...(isRevision && target.deliverables.length > 0
+            ? { preserveApprovedDeliverables: target.deliverables.filter((d) => d.status === 'approved') }
+            : {}),
+          ...(isRevision ? { existingStrategy: target.strategy, existingChecklist: target.checklist } : {}),
           plan: confirmedPlan,
           signal: controller.signal,
           onProgress: (label, cur, total) => {
@@ -1030,6 +1058,126 @@ export function useCampaigns({
     ]
   );
 
+  const proposeDeliverableEdit = useCallback(
+    async (
+      pkg: CampaignPackage,
+      deliverable: CampaignDeliverable,
+      instruction: string,
+      signal?: AbortSignal
+    ): Promise<DeliverableEditProposal | null> => {
+      if (!isConfigured) {
+        pushToast('Add an API key or enable Demo Mode in Settings first.', 'info');
+        onRequireSetup();
+        return null;
+      }
+
+      const controller = signal ? null : new AbortController();
+      const effectiveSignal = signal ?? controller!.signal;
+      if (controller) {
+        abortMapRef.current.set(`edit-${deliverable.id}`, controller);
+      }
+
+      let stepLog: CampaignRunStepLog | null = null;
+      try {
+        const extraContext = [
+          `Previous version to revise:\n${deliverable.markdown}`,
+          `Owner revision instruction: ${instruction}`,
+          'Preserve honesty rules and all factual anchors while applying the requested change cleanly.',
+        ].join('\n\n');
+
+        const matchingSpec = pkg.intake.specs?.find(
+          (s) =>
+            (deliverable.specId && s.id === deliverable.specId) ||
+            (s.kind === deliverable.kind && s.audience === deliverable.audience)
+        );
+
+        const regenerated = await generateSingleDeliverableModule({
+          kind: deliverable.kind,
+          spec: matchingSpec,
+          intake: pkg.intake,
+          settings,
+          guardrails,
+          businessProfile,
+          strategy: pkg.strategy,
+          extraContext,
+          signal: effectiveSignal,
+          onStepComplete: (log) => {
+            stepLog = log;
+          },
+        });
+
+        if (stepLog) {
+          const logSnapshot: CampaignRunStepLog = stepLog;
+          addDebugEntry({
+            type: 'turn',
+            summary: `Proposed chat edit for "${deliverable.title}"`,
+            callCount: logSnapshot.attempts,
+            durationMs: logSnapshot.durationMs,
+            details: { runLog: [logSnapshot] },
+          });
+        }
+
+        return {
+          id: generateId(),
+          packageId: pkg.id,
+          deliverableId: deliverable.id,
+          deliverableTitle: deliverable.title,
+          instruction,
+          beforeMarkdown: deliverable.markdown,
+          afterMarkdown: regenerated.markdown,
+          afterStructured: regenerated.structured,
+          afterLintIssues: regenerated.lintIssues,
+          afterRepaired: regenerated.repaired,
+          status: 'pending',
+          createdAt: nowIso(),
+        };
+      } finally {
+        if (controller) {
+          abortMapRef.current.delete(`edit-${deliverable.id}`);
+        }
+      }
+    },
+    [addDebugEntry, businessProfile, guardrails, isConfigured, onRequireSetup, pushToast, settings]
+  );
+
+  const applyDeliverableEditProposal = useCallback(
+    async (proposal: DeliverableEditProposal): Promise<CampaignPackage | null> => {
+      const updated = await updatePackage(proposal.packageId, (freshPkg) =>
+        applyProposedDeliverableEdit(freshPkg, proposal, nowIso())
+      );
+      if (updated) {
+        pushToast(`Applied update to "${proposal.deliverableTitle}".`, 'success');
+      }
+      return updated;
+    },
+    [pushToast, updatePackage]
+  );
+
+  const createRevisionPackage = useCallback(
+    async (
+      sourcePkg: CampaignPackage,
+      additionNote: string,
+      sourceChatId?: string
+    ): Promise<CampaignPackage> => {
+      const childPkg = buildRevisionPackageFromSource({
+        sourcePkg,
+        additionNote,
+        businessProfile,
+        sourceChatId,
+        newPackageId: generateId(),
+        now: nowIso(),
+      });
+      await upsertPackage(childPkg);
+      setActivePackageId(childPkg.id);
+      pushToast(
+        `Created v${childPkg.revisionOf ?? 2} continuation draft from "${sourcePkg.name}".`,
+        'info'
+      );
+      return childPkg;
+    },
+    [businessProfile, pushToast, upsertPackage]
+  );
+
   return {
     packages,
     setPackages,
@@ -1059,6 +1207,9 @@ export function useCampaigns({
     removeAsset,
     saveCreativeSpec,
     generateImagePromptsForPackage,
+    proposeDeliverableEdit,
+    applyDeliverableEditProposal,
+    createRevisionPackage,
     cancelOperation,
   };
 }

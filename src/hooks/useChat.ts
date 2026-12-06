@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { detectFollowUpIntent, resolveEditTarget } from '../campaign/followUp';
 import { type PlanEditCommand } from '../campaign/plan';
 import { parsePlanIntent } from '../campaign/planIntent';
 import { STRINGS } from '../i18n/strings';
@@ -18,12 +19,14 @@ import type {
   ActivePanel,
   AppSettings,
   BusinessProfile,
+  CampaignDeliverable,
   CampaignIntake,
   CampaignPackage,
   CampaignPlan,
   Chat,
   ChatMessage,
   DebugEntry,
+  DeliverableEditProposal,
   Expert,
   Guardrails,
   LibraryItem,
@@ -48,10 +51,29 @@ interface UseChatParams {
   onProposePlan?: (
     plan: CampaignPlan,
     sourceChatId?: string,
-    prefill?: Partial<CampaignIntake>
+    prefill?: Partial<CampaignIntake>,
+    lineage?: {
+      parentPackageId?: string;
+      revisionOf?: number;
+      relation?: 'revision' | 'new_related';
+    }
   ) => Promise<CampaignPackage>;
   onEditPlan?: (pkgId: string, commands: PlanEditCommand | PlanEditCommand[]) => Promise<void>;
   onConfirmPlan?: (pkgId: string, sourceChatId?: string) => Promise<void>;
+  onProposeDeliverableEdit?: (
+    pkg: CampaignPackage,
+    deliverable: CampaignDeliverable,
+    instruction: string,
+    signal?: AbortSignal
+  ) => Promise<DeliverableEditProposal | null>;
+  onApplyDeliverableEdit?: (
+    proposal: DeliverableEditProposal
+  ) => Promise<CampaignPackage | null>;
+  onCreateRevisionPackage?: (
+    sourcePkg: CampaignPackage,
+    additionNote: string,
+    sourceChatId?: string
+  ) => Promise<CampaignPackage>;
   pushToast: (message: string, variant?: ToastItem['variant']) => void;
   addDebugEntry: (entry: Omit<DebugEntry, 'id' | 'timestamp'>) => void;
 }
@@ -71,6 +93,9 @@ export function useChat({
   onProposePlan,
   onEditPlan,
   onConfirmPlan,
+  onProposeDeliverableEdit,
+  onApplyDeliverableEdit,
+  onCreateRevisionPackage,
   pushToast,
   addDebugEntry,
 }: UseChatParams) {
@@ -222,8 +247,220 @@ export function useChat({
           }
         }
 
-        // Propose an inline Plan Card without calling an LLM on booking/campaign requests
+        // Resolve the active non-draft campaign package for follow-ups & chat context
+        const confirmedPackages = packages.filter((p) => p.status !== 'draft');
+        const activePkgForChat =
+          confirmedPackages.find((p) => p.id === activePackageId) ??
+          confirmedPackages[0] ??
+          null;
+
+        // If Jennifer just asked an edit-target clarification question, handle a short reply ("2" or audience)
+        const lastAssistantMsg = [...prevHistory]
+          .reverse()
+          .find((m) => m.role === 'jennifer');
+        const isAmbiguityFollowUp =
+          !retryErrorMsgId &&
+          Boolean(
+            activePkgForChat &&
+              onProposeDeliverableEdit &&
+              lastAssistantMsg?.content.startsWith(STRINGS.followUp.ambiguousTargetPrefix)
+          );
+
+        if (isAmbiguityFollowUp && activePkgForChat && onProposeDeliverableEdit) {
+          const priorUserRequest = [...prevHistory]
+            .reverse()
+            .find((m) => m.role === 'user')?.content;
+          const combinedQuery = priorUserRequest ? `${priorUserRequest} ${trimmed}` : trimmed;
+          const resolvedFollowUp = resolveEditTarget(combinedQuery, activePkgForChat.deliverables);
+          if (resolvedFollowUp.type === 'match') {
+            const controller = new AbortController();
+            abortRef.current = controller;
+            startedStreaming = true;
+            setStreamingState({
+              active: true,
+              status: `Drafting edit for ${resolvedFollowUp.deliverable.title}…`,
+              handoffText: null,
+              expertLabel: null,
+              buffer: '',
+            });
+            const proposal = await onProposeDeliverableEdit(
+              activePkgForChat,
+              resolvedFollowUp.deliverable,
+              resolvedFollowUp.instruction,
+              controller.signal
+            );
+            if (proposal) {
+              const proposalMsg: ChatMessage = {
+                id: generateId(),
+                chatId: currentChat.id,
+                role: 'jennifer',
+                kind: 'edit_proposal',
+                editProposal: proposal,
+                content: `Proposed change for ${proposal.deliverableTitle}: ${proposal.instruction}`,
+                timestamp: nowIso(),
+                status: 'complete',
+                savedToLibrary: false,
+                turnId,
+              };
+              await saveMessage(proposalMsg);
+              setMessages((curr) => [...curr, proposalMsg]);
+              const touchedChat = { ...currentChat, updatedAt: nowIso() };
+              setActiveChat(touchedChat);
+              setChats((prev) => [touchedChat, ...prev.filter((c) => c.id !== touchedChat.id)]);
+              await updateChat(touchedChat);
+            }
+            return;
+          }
+        }
+
+        // Phase 6: deterministic follow-up intents (continue campaign, new related campaign, edit part with confirmation card)
         if (!retryErrorMsgId && (!activeChatPlan || activeChatPlan.status !== 'proposed')) {
+          const followUp = detectFollowUpIntent(
+            trimmed,
+            activePkgForChat,
+            packages,
+            businessProfile
+          );
+
+          if (followUp?.type === 'continue_campaign' && activePkgForChat && onCreateRevisionPackage) {
+            const childPkg = await onCreateRevisionPackage(
+              activePkgForChat,
+              followUp.additionNote,
+              currentChat.id
+            );
+            const planMsg: ChatMessage = {
+              id: generateId(),
+              chatId: currentChat.id,
+              role: 'jennifer',
+              kind: 'plan',
+              planId: childPkg.id,
+              content: childPkg.plan?.summary || STRINGS.plan.intro,
+              timestamp: nowIso(),
+              status: 'complete',
+              savedToLibrary: false,
+              turnId,
+            };
+            await saveMessage(planMsg);
+            setMessages((curr) => [...curr, planMsg]);
+            const touchedChat = { ...currentChat, updatedAt: nowIso() };
+            setActiveChat(touchedChat);
+            setChats((prev) => [touchedChat, ...prev.filter((c) => c.id !== touchedChat.id)]);
+            await updateChat(touchedChat);
+            addDebugEntry({
+              type: 'turn',
+              summary: `Created v${childPkg.revisionOf ?? 2} continuation plan (${childPkg.name})`,
+              callCount: 0,
+              durationMs: 0,
+            });
+            return;
+          }
+
+          if (followUp?.type === 'new_campaign' && onProposePlan) {
+            const { routeSuggestion, reuseFromPackage } = followUp;
+            await onProposePlan(
+              routeSuggestion.plan,
+              currentChat.id,
+              routeSuggestion.prefill,
+              reuseFromPackage
+                ? {
+                    parentPackageId: reuseFromPackage.id,
+                    revisionOf: 1,
+                    relation: 'new_related',
+                  }
+                : undefined
+            );
+            const planMsg: ChatMessage = {
+              id: generateId(),
+              chatId: currentChat.id,
+              role: 'jennifer',
+              kind: 'plan',
+              planId: routeSuggestion.plan.id,
+              content: reuseFromPackage
+                ? `Starting a new campaign reusing the tone and offer from "${reuseFromPackage.name}". Here is what I propose:`
+                : STRINGS.plan.intro,
+              timestamp: nowIso(),
+              status: 'complete',
+              savedToLibrary: false,
+              turnId,
+            };
+            await saveMessage(planMsg);
+            setMessages((curr) => [...curr, planMsg]);
+            const touchedChat = { ...currentChat, updatedAt: nowIso() };
+            setActiveChat(touchedChat);
+            setChats((prev) => [touchedChat, ...prev.filter((c) => c.id !== touchedChat.id)]);
+            await updateChat(touchedChat);
+            addDebugEntry({
+              type: 'turn',
+              summary: `Proposed new campaign plan (${routeSuggestion.plan.title})`,
+              callCount: 0,
+              durationMs: 0,
+            });
+            return;
+          }
+
+          if (followUp?.type === 'edit_part' && activePkgForChat) {
+            if (followUp.resolution.type === 'ambiguous') {
+              const clarifyMsg: ChatMessage = {
+                id: generateId(),
+                chatId: currentChat.id,
+                role: 'jennifer',
+                content: followUp.resolution.clarifyMessage,
+                timestamp: nowIso(),
+                status: 'complete',
+                savedToLibrary: false,
+                turnId,
+              };
+              await saveMessage(clarifyMsg);
+              setMessages((curr) => [...curr, clarifyMsg]);
+              const touchedChat = { ...currentChat, updatedAt: nowIso() };
+              setActiveChat(touchedChat);
+              setChats((prev) => [touchedChat, ...prev.filter((c) => c.id !== touchedChat.id)]);
+              await updateChat(touchedChat);
+              return;
+            }
+
+            if (followUp.resolution.type === 'match' && onProposeDeliverableEdit) {
+              const controller = new AbortController();
+              abortRef.current = controller;
+              startedStreaming = true;
+              setStreamingState({
+                active: true,
+                status: `Drafting change for ${followUp.resolution.deliverable.title}…`,
+                handoffText: null,
+                expertLabel: null,
+                buffer: '',
+              });
+              const proposal = await onProposeDeliverableEdit(
+                activePkgForChat,
+                followUp.resolution.deliverable,
+                followUp.resolution.instruction,
+                controller.signal
+              );
+              if (proposal) {
+                const proposalMsg: ChatMessage = {
+                  id: generateId(),
+                  chatId: currentChat.id,
+                  role: 'jennifer',
+                  kind: 'edit_proposal',
+                  editProposal: proposal,
+                  content: `Proposed change for ${proposal.deliverableTitle}: ${proposal.instruction}`,
+                  timestamp: nowIso(),
+                  status: 'complete',
+                  savedToLibrary: false,
+                  turnId,
+                };
+                await saveMessage(proposalMsg);
+                setMessages((curr) => [...curr, proposalMsg]);
+                const touchedChat = { ...currentChat, updatedAt: nowIso() };
+                setActiveChat(touchedChat);
+                setChats((prev) => [touchedChat, ...prev.filter((c) => c.id !== touchedChat.id)]);
+                await updateChat(touchedChat);
+              }
+              return;
+            }
+          }
+
+          // Propose an inline Plan Card without calling an LLM on initial booking/campaign requests
           const proposal = onProposePlan
             ? detectCampaignIntent(trimmed, businessProfile)
             : null;
@@ -278,11 +515,6 @@ export function useChat({
         });
 
         try {
-          const confirmedPackages = packages.filter((p) => p.status !== 'draft');
-          const activePkgForChat =
-            confirmedPackages.find((p) => p.id === activePackageId) ??
-            confirmedPackages[0] ??
-            null;
 
           const result = await runJenniferTurn({
             userMessage: trimmed,
@@ -471,8 +703,11 @@ export function useChat({
       experts,
       guardrails,
       messages,
+      onApplyDeliverableEdit,
       onConfirmPlan,
+      onCreateRevisionPackage,
       onEditPlan,
+      onProposeDeliverableEdit,
       onProposePlan,
       packages,
       pushToast,
@@ -480,6 +715,37 @@ export function useChat({
       settings,
       streamingState.active,
     ]
+  );
+
+  const handleApplyEditProposal = useCallback(
+    async (msg: ChatMessage) => {
+      if (!msg.editProposal || msg.editProposal.status !== 'pending' || !onApplyDeliverableEdit) {
+        return;
+      }
+      const updatedPkg = await onApplyDeliverableEdit(msg.editProposal);
+      if (!updatedPkg) return;
+      const updatedMsg: ChatMessage = {
+        ...msg,
+        editProposal: { ...msg.editProposal, status: 'applied' },
+      };
+      await saveMessage(updatedMsg);
+      setMessages((curr) => curr.map((m) => (m.id === msg.id ? updatedMsg : m)));
+    },
+    [onApplyDeliverableEdit]
+  );
+
+  const handleDismissEditProposal = useCallback(
+    async (msg: ChatMessage) => {
+      if (!msg.editProposal || msg.editProposal.status !== 'pending') return;
+      const updatedMsg: ChatMessage = {
+        ...msg,
+        editProposal: { ...msg.editProposal, status: 'dismissed' },
+      };
+      await saveMessage(updatedMsg);
+      setMessages((curr) => curr.map((m) => (m.id === msg.id ? updatedMsg : m)));
+      pushToast('Proposed edit dismissed — deliverable left unchanged.', 'info');
+    },
+    [pushToast]
   );
 
   const handleSend = useCallback(() => {
@@ -642,5 +908,7 @@ export function useChat({
     handleDeleteChat,
     handleContinueMessage,
     handleErrorAction,
+    handleApplyEditProposal,
+    handleDismissEditProposal,
   };
 }

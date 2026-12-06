@@ -369,7 +369,12 @@ export function buildDraftPackageFromPlan(
   businessProfile: BusinessProfile,
   sourceChatId?: string,
   language: LanguagePref = 'bilingual',
-  intakeOverrides?: Partial<CampaignIntake>
+  intakeOverrides?: Partial<CampaignIntake>,
+  lineage?: {
+    parentPackageId?: string;
+    revisionOf?: number;
+    relation?: 'revision' | 'new_related';
+  }
 ): CampaignPackage {
   const ts = nowIso();
   const intake = planToIntake(plan, businessProfile, language, intakeOverrides);
@@ -392,6 +397,9 @@ export function buildDraftPackageFromPlan(
     deliverables: [],
     lintSummary: { passed: true, errorCount: 0, warningCount: 0 },
     ...(sourceChatId ? { sourceChatId } : {}),
+    ...(lineage?.parentPackageId ? { parentPackageId: lineage.parentPackageId } : {}),
+    ...(lineage?.revisionOf ? { revisionOf: lineage.revisionOf } : {}),
+    ...(lineage?.relation ? { relation: lineage.relation } : {}),
     createdAt: plan.createdAt || ts,
     updatedAt: ts,
   };

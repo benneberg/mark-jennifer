@@ -8,8 +8,10 @@ import type {
 import {
   formatStrategyMarkdown,
   type EmailDeliverableData,
+  type LandingDeliverableData,
   type VideoShotItem,
 } from './schemas';
+import { renderLandingHtml } from './renderLanding';
 import {
   getUnconfirmedOutreachEmails,
   renderPlainEmail,
@@ -208,6 +210,175 @@ export function buildPackageHandbookMarkdown(
   return parts.filter((line) => line !== undefined).join('\n');
 }
 
+function slugifyFilePart(value: string, fallback = 'item'): string {
+  return (
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 42) || fallback
+  );
+}
+
+export function buildPlanMarkdown(pkg: CampaignPackage): string | null {
+  if (!pkg.plan) return null;
+  const p = pkg.plan;
+  const lines = [
+    `# Campaign Plan — ${p.title}`,
+    '',
+    `> Status: \`${p.status}\` · Window: ${p.publishWindow.startDate} to ${p.publishWindow.endDate} (${p.publishWindow.timezone})`,
+    '',
+    p.summary,
+    '',
+    '## Planned Deliverables',
+    '',
+    ...p.specs.map((s) => {
+      const details = [
+        s.count !== undefined ? `count: ${s.count}` : '',
+        s.audience ? `audience: ${s.audience}` : '',
+        s.formats?.length ? `formats: ${s.formats.join(', ')}` : '',
+        s.note ? `note: ${s.note}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      return `- [${s.enabled ? 'x' : ' '}] **${s.kind}**${details ? ` (${details})` : ''}`;
+    }),
+    '',
+  ];
+  return lines.join('\n');
+}
+
+export function buildCalendarMarkdown(
+  items: CampaignCalendarItem[],
+  campaignName: string
+): string | null {
+  if (items.length === 0) return null;
+  const escCell = (s: string) => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
+  const rows = items.map(
+    (it) =>
+      `| ${escCell(it.date)} | ${escCell(it.channel)} | ${escCell(it.item)} | ${escCell(it.notes)} | ${escCell(it.cta ?? '')} |`
+  );
+  return [
+    `# Publishing Calendar — ${campaignName}`,
+    '',
+    '| Date | Channel | Item | Notes | CTA |',
+    '| --- | --- | --- | --- | --- |',
+    ...rows,
+    '',
+  ].join('\n');
+}
+
+export function buildAdsCopyMarkdown(
+  deliverables: CampaignDeliverable[]
+): string | null {
+  const adDeliverables = deliverables.filter((d) => d.kind === 'ad');
+  if (adDeliverables.length === 0) return null;
+  const sections = adDeliverables.map((d) => {
+    const statusBanner =
+      d.status === 'approved' ? '' : `> **Status: DRAFT (${d.status})**\n\n`;
+    return `## ${d.title}\n\n${statusBanner}${d.markdown || '_Pending generation._'}`;
+  });
+  return ['# Ad Copy Variants', '', ...sections, ''].join('\n\n');
+}
+
+export function buildVideoShotFiles(
+  pkg: CampaignPackage,
+  businessProfile?: BusinessProfile
+): { promptsMd: string; shots: Array<{ name: string; content: string }> } | null {
+  const videoDeliverables = pkg.deliverables.filter(
+    (d) => d.kind === 'video' && d.structured && typeof d.structured === 'object'
+  );
+  if (videoDeliverables.length === 0) return null;
+
+  const hasRef = Boolean(pkg.intake.referencePhoto?.trim());
+  const negativePrompt = hasRef
+    ? 'unverified extra structures, crowds, posed models, bright neon, oversaturated look, fast cuts, text overlays, logos, watermarks'
+    : 'buildings, huts, cottages, cabins, docks, piers, jetties, boats, crowds, posed models, bright neon, oversaturated look, fast cuts, text overlays, logos, watermarks';
+
+  const header = [
+    `# ${pkg.name} — Video Prompts`,
+    '',
+    `- **Business:** ${businessProfile?.businessName ?? 'Studio'}`,
+    `- **Visual rule:** ${
+      hasRef
+        ? `Reference photo supplied (${pkg.intake.referencePhoto?.trim()})`
+        : 'Atmosphere-only mode (no reference photo — zero structures)'
+    }`,
+    '',
+  ];
+
+  const shotFiles: Array<{ name: string; content: string }> = [];
+  const allShotSections: string[] = [...header];
+  let idx = 0;
+
+  for (const d of videoDeliverables) {
+    const shots = (d.structured as { shots?: VideoShotItem[] }).shots ?? [];
+    for (const s of shots) {
+      idx++;
+      const promptText = `${s.scene}. Mood: ${s.feeling}. Camera: ${s.camera}. Lighting & palette: ${s.lightAndColor}. Photorealistic natural Scandinavian nature cinematography, no music, no text.`;
+      const block = [
+        `## Shot ${s.shotNumber} (${s.durationSec}s)`,
+        '',
+        '### Copy-ready prompt',
+        '```',
+        promptText,
+        '```',
+        '',
+        '### Negative prompt',
+        '```',
+        negativePrompt,
+        '```',
+        '',
+        `- **Reference photo required:** ${s.referenceRequired ? 'Yes' : 'No'}`,
+        '',
+      ];
+      allShotSections.push(...block);
+      shotFiles.push({
+        name: `video/shot-${pad2(idx)}.md`,
+        content: [`# ${pkg.name} — Shot ${s.shotNumber}`, '', ...block].join('\n'),
+      });
+    }
+  }
+
+  if (shotFiles.length === 0) return null;
+  return {
+    promptsMd: allShotSections.join('\n'),
+    shots: shotFiles,
+  };
+}
+
+export function buildImagePromptsMarkdown(
+  deliverables: CampaignDeliverable[]
+): string | null {
+  const imgDeliverables = deliverables.filter((d) => d.kind === 'image_prompts');
+  if (imgDeliverables.length === 0) return null;
+  const sections = imgDeliverables.map((d) => {
+    const structured = d.structured as { prompts?: import('../types').ImagePromptItem[] } | null;
+    if (structured?.prompts && Array.isArray(structured.prompts) && structured.prompts.length > 0) {
+      return structured.prompts
+        .map((p, idx) =>
+          [
+            `## Prompt ${idx + 1} (${p.purpose}${p.forVariantIndex !== undefined ? ` · variant ${p.forVariantIndex + 1}` : ''} · ${p.aspect})`,
+            '',
+            '```',
+            p.promptEn,
+            '```',
+            p.promptSv ? `\n**SV:** ${p.promptSv}` : '',
+            p.negativePromptEn ? `\n**Negative prompt:** \`${p.negativePromptEn}\`` : '',
+            `\n- **Reference photo required:** ${p.referenceRequired ? 'Yes' : 'No'}`,
+            `- **Honesty note:** ${p.honestyNote}`,
+            '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        )
+        .join('\n');
+    }
+    return d.markdown || '';
+  });
+  return ['# Image Prompts (Copy-Ready)', '', ...sections].join('\n\n');
+}
+
 // Minimal CRC32 + STORE ZIP encoder (no compression overhead, universally readable)
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -221,7 +392,7 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
-function crc32(bytes: Uint8Array): number {
+export function crc32(bytes: Uint8Array): number {
   let crc = 0xffffffff;
   for (let i = 0; i < bytes.length; i++) {
     crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
@@ -315,6 +486,16 @@ export function createZipBytes(
 export interface BuildCompletePackageZipOptions {
   scope?: PackageExportScope;
   enforceOutreachConsent?: boolean;
+  includeOriginalImages?: boolean;
+}
+
+export interface BuildCompletePackageZipAsyncOptions extends BuildCompletePackageZipOptions {
+  assets?: import('../types').ImageAsset[];
+  renderCreativeBytes?: (
+    spec: import('../types').CreativeSpec,
+    photoAsset: import('../types').ImageAsset | undefined,
+    logoAsset: import('../types').ImageAsset | undefined
+  ) => Promise<{ bytes: Uint8Array; ext: 'jpg' | 'png' }>;
 }
 
 function deliverableExportPath(d: CampaignDeliverable, idx: number): string {
@@ -326,11 +507,45 @@ function deliverableExportPath(d: CampaignDeliverable, idx: number): string {
   return `content/${pad2(idx + 1)}-${d.kind}${suffix}.md`;
 }
 
-export function buildCompletePackageZip(
+interface ManifestCreativeEntry {
+  id: string;
+  adDeliverableId: string;
+  variantIndex: number;
+  format: import('../types').AdFormatId;
+  file: string;
+  assetId?: string;
+  logoAssetId?: string;
+  updatedAt: string;
+}
+
+interface ManifestAssetProvenanceEntry {
+  id: string;
+  name: string;
+  source: import('../types').ImageAssetSource;
+  mime: 'image/jpeg' | 'image/png';
+  width: number;
+  height: number;
+  altText?: string;
+  originalFile?: string;
+}
+
+function preparePackageArchiveEntries(
   pkg: CampaignPackage,
   businessProfile?: BusinessProfile,
-  options?: BuildCompletePackageZipOptions
-): { filename: string; bytes: Uint8Array } {
+  options?: BuildCompletePackageZipOptions,
+  extras?: {
+    renderedCreatives?: Array<{
+      spec: import('../types').CreativeSpec;
+      file: string;
+      bytes: Uint8Array;
+    }>;
+    assetProvenance?: ManifestAssetProvenanceEntry[];
+    originalImageFiles?: Array<{ name: string; content: Uint8Array }>;
+  }
+): {
+  filename: string;
+  files: Array<{ name: string; content: string | Uint8Array }>;
+} {
   const scope: PackageExportScope = options?.scope ?? 'all';
   const includedDeliverables = filterDeliverablesForExport(pkg.deliverables, scope);
   const unconfirmedOutreach = getUnconfirmedOutreachEmails(includedDeliverables);
@@ -345,15 +560,14 @@ export function buildCompletePackageZip(
     deliverables: includedDeliverables,
   };
 
-  const slug =
-    pkg.name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 42) || 'campaign-package';
-
+  const slug = slugifyFilePart(pkg.name, 'campaign-package');
   const calItems = extractCalendarItems(includedDeliverables);
+  const calMarkdown = buildCalendarMarkdown(calItems, pkg.name);
   const videoPromptPack = buildVideoPromptPack(scopedPkg, businessProfile);
+  const videoShots = buildVideoShotFiles(scopedPkg, businessProfile);
+  const adsCopyMd = buildAdsCopyMarkdown(includedDeliverables);
+  const imagePromptsMd = buildImagePromptsMarkdown(includedDeliverables);
+  const planMd = buildPlanMarkdown(pkg);
   const reviewCounts = computeReviewCounts(pkg.deliverables);
   const unapprovedIncluded = includedDeliverables.filter((d) => d.status !== 'approved');
 
@@ -389,7 +603,8 @@ export function buildCompletePackageZip(
     let svPath = `emails/${aud}_sv.txt`;
     let enPath = `emails/${aud}_en.txt`;
     if (usedEmailPaths.has(svPath) || usedEmailPaths.has(enPath)) {
-      const uniqueTag = d.id.replace(/[^a-z0-9]/gi, '').slice(0, 4) || String(emailPlainFiles.length + 1);
+      const uniqueTag =
+        d.id.replace(/[^a-z0-9]/gi, '').slice(0, 4) || String(emailPlainFiles.length + 1);
       svPath = `emails/${aud}_${uniqueTag}_sv.txt`;
       enPath = `emails/${aud}_${uniqueTag}_en.txt`;
     }
@@ -409,13 +624,109 @@ export function buildCompletePackageZip(
     emailFilesByDeliverableId.set(d.id, [svPath, enPath]);
   }
 
+  const landingExportFiles: Array<{ name: string; content: string }> = [];
+  const landingFilesByDeliverableId = new Map<string, string[]>();
+  for (const d of includedDeliverables) {
+    if (d.kind !== 'landing' || !d.structured || typeof d.structured !== 'object') continue;
+    const raw = d.structured as Partial<LandingDeliverableData>;
+    if (!raw.heroHeadlineSv || !raw.heroHeadlineEn || !Array.isArray(raw.sections)) continue;
+
+    const completeLanding: LandingDeliverableData = {
+      heroHeadlineSv: raw.heroHeadlineSv,
+      heroHeadlineEn: raw.heroHeadlineEn,
+      subheadlineSv: raw.subheadlineSv ?? '',
+      subheadlineEn: raw.subheadlineEn ?? '',
+      sections: raw.sections,
+      ctaSv: raw.ctaSv ?? 'Boka nu',
+      ctaEn: raw.ctaEn ?? 'Book now',
+    };
+    const landingFacts = {
+      dateWindow: pkg.intake.dateWindow,
+      openNightsOrCapacity: pkg.intake.openNightsOrCapacity,
+      priceAnchor: pkg.intake.priceAnchor,
+    };
+
+    const prefix =
+      landingFilesByDeliverableId.size > 0
+        ? `landing/${d.id.replace(/[^a-z0-9]/gi, '').slice(0, 4)}-`
+        : 'landing/';
+    const paths = [
+      `${prefix}landing-sv.html`,
+      `${prefix}landing-en.html`,
+      `${prefix}landing-blocks-sv.txt`,
+      `${prefix}landing-blocks-en.txt`,
+    ];
+
+    landingExportFiles.push(
+      {
+        name: paths[0],
+        content: renderLandingHtml(completeLanding, emailProfileFallback, {
+          lang: 'sv',
+          mode: 'html_block',
+          facts: landingFacts,
+        }),
+      },
+      {
+        name: paths[1],
+        content: renderLandingHtml(completeLanding, emailProfileFallback, {
+          lang: 'en',
+          mode: 'html_block',
+          facts: landingFacts,
+        }),
+      },
+      {
+        name: paths[2],
+        content: renderLandingHtml(completeLanding, emailProfileFallback, {
+          lang: 'sv',
+          mode: 'gutenberg_blocks',
+          facts: landingFacts,
+        }),
+      },
+      {
+        name: paths[3],
+        content: renderLandingHtml(completeLanding, emailProfileFallback, {
+          lang: 'en',
+          mode: 'gutenberg_blocks',
+          facts: landingFacts,
+        }),
+      }
+    );
+    landingFilesByDeliverableId.set(d.id, paths);
+  }
+
+  const renderedCreatives = extras?.renderedCreatives ?? [];
+  const creativeManifestEntries: ManifestCreativeEntry[] = renderedCreatives.map((c) => ({
+    id: c.spec.id,
+    adDeliverableId: c.spec.adDeliverableId,
+    variantIndex: c.spec.variantIndex,
+    format: c.spec.format,
+    file: c.file,
+    ...(c.spec.assetId ? { assetId: c.spec.assetId } : {}),
+    ...(c.spec.logoOverlay?.assetId ? { logoAssetId: c.spec.logoOverlay.assetId } : {}),
+    updatedAt: c.spec.updatedAt,
+  }));
+
+  const assetProvenance = extras?.assetProvenance ?? [];
+  const originalImageFiles = extras?.originalImageFiles ?? [];
+
+  const lineage =
+    pkg.parentPackageId || pkg.revisionOf || pkg.relation
+      ? {
+          ...(pkg.parentPackageId ? { parentPackageId: pkg.parentPackageId } : {}),
+          ...(pkg.revisionOf ? { revisionOf: pkg.revisionOf } : {}),
+          ...(pkg.relation ? { relation: pkg.relation } : {}),
+        }
+      : null;
+
   const manifest = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAt: new Date().toISOString(),
     exportScope: scope,
     packageId: pkg.id,
     packageName: pkg.name,
     packageStatus: pkg.status,
+    lineage,
+    includeOriginalImages: Boolean(options?.includeOriginalImages),
     reviewSummary: {
       approved: reviewCounts.approved,
       changesRequested: reviewCounts.changesRequested,
@@ -426,8 +737,11 @@ export function buildCompletePackageZip(
     unapprovedIncludedCount: unapprovedIncluded.length,
     outreachConsentPendingCount: unconfirmedOutreach.length,
     lintSummary: pkg.lintSummary,
+    creatives: creativeManifestEntries,
+    assetProvenance,
     deliverables: includedDeliverables.map((d, idx) => {
       const emailFiles = emailFilesByDeliverableId.get(d.id);
+      const landingFiles = landingFilesByDeliverableId.get(d.id);
       const needsConsent = requiresOutreachConsentConfirmation(d);
       return {
         id: d.id,
@@ -437,6 +751,7 @@ export function buildCompletePackageZip(
         ...(d.audience ? { audience: d.audience } : {}),
         file: deliverableExportPath(d, idx),
         ...(emailFiles?.length ? { emailFiles } : {}),
+        ...(landingFiles?.length ? { landingFiles } : {}),
         status: d.status,
         draft: d.status !== 'approved',
         reviewState: d.status === 'approved' ? 'approved' : 'DRAFT',
@@ -454,40 +769,73 @@ export function buildCompletePackageZip(
     }),
   };
 
-  const files: Array<{ name: string; content: string }> = [
+  const readmeLines = [
+    `# ${pkg.name}`,
+    '',
+    `Prepared for **${businessProfile?.businessName ?? 'Studio'}** · ${pkg.intake.dateWindow}`,
+    '',
+    '## What to do first',
+    '1. Open `manifest.json` (or `UNAPPROVED.md` if present) to confirm every item you plan to publish is approved.',
+    landingExportFiles.length > 0
+      ? '2. Paste `landing/landing-blocks-sv.txt` (editable Gutenberg blocks) or `landing/landing-sv.html` (Custom HTML block) into WordPress, and swap `{{HERO_IMAGE_URL}}` for your uploaded Media Library image.'
+      : '2. Review `strategy.md` and `publishing-calendar.md` to confirm dates and channels.',
+    emailPlainFiles.length > 0
+      ? '3. Send the plain-text files in `emails/` only to confirmed audiences, and replace any `{{BOOKING_URL}}` / opt-out placeholders if needed.'
+      : '',
+    adsCopyMd
+      ? '4. Use `ads/copy.md` together with any rendered images under `ads/`.'
+      : '',
+    '',
+    '## Package summary',
+    `- **Open capacity:** ${pkg.intake.openNightsOrCapacity}`,
+    `- **Budget ceiling:** ${pkg.intake.budgetCeiling}`,
+    `- **Export scope:** ${scope === 'approved' ? 'Approved deliverables only' : 'All deliverables (unapproved marked DRAFT)'}`,
+    `- **Review status:** ${reviewCounts.approved} of ${reviewCounts.total} approved`,
+    pkg.revisionOf ? `- **Version:** v${pkg.revisionOf}${pkg.relation ? ` (${pkg.relation})` : ''}` : '',
+    '',
+    '## Folder & file guide',
+    '- `manifest.json` — Approvals, lint summary, override reasons, asset provenance, and lineage',
+    planMd ? '- `plan.md` — Confirmed campaign plan & deliverable specs' : '',
+    '- `strategy.md` — Campaign positioning, channel ranking, phases, and stop/spend threshold',
+    '- `campaign-handbook.md` — Combined strategy, checklist, and all included deliverables',
+    '- `content/*.md` — Individual copy-ready deliverables',
+    landingExportFiles.length > 0
+      ? '- `landing/*` — WordPress Custom HTML (`landing-*.html`) & Gutenberg block (`landing-blocks-*.txt`) exports'
+      : '',
+    adsCopyMd ? '- `ads/copy.md` — Ad variants copy & visual directions' : '',
+    renderedCreatives.length > 0
+      ? `- \`ads/*.jpg|png\` — ${renderedCreatives.length} rendered ad creative image(s)`
+      : '',
+    emailPlainFiles.length > 0
+      ? '- `emails/*.txt` — Ready-to-send SV & EN plain-text email files'
+      : '',
+    calItems.length > 0
+      ? '- `publishing-calendar.ics` / `calendar.ics` & `publishing-calendar.md` — Schedule for calendar apps and quick reading'
+      : '',
+    videoShots ? '- `video/prompts.md` & `video/shot-*.md` — Per-shot atmosphere prompts' : '',
+    imagePromptsMd ? '- `images/prompts.md` — Copy-ready image prompts' : '',
+    originalImageFiles.length > 0
+      ? `- \`images/originals/*\` — ${originalImageFiles.length} original photo/logo file(s) used in creatives`
+      : '',
+    unapprovedIncluded.length > 0
+      ? '- `UNAPPROVED.md` — Draft / changes-requested deliverables still requiring owner approval'
+      : '',
+    '- `package.json` — Full structured campaign backup & runLog',
+    '',
+  ].filter(Boolean);
+
+  const files: Array<{ name: string; content: string | Uint8Array }> = [
     {
-      name: 'README.txt',
-      content: [
-        pkg.name.toUpperCase(),
-        '='.repeat(Math.max(12, pkg.name.length)),
-        '',
-        `Prepared for: ${businessProfile?.businessName ?? 'Studio'}`,
-        `Window: ${pkg.intake.dateWindow}`,
-        `Open capacity: ${pkg.intake.openNightsOrCapacity}`,
-        `Budget ceiling: ${pkg.intake.budgetCeiling}`,
-        `Export scope: ${scope === 'approved' ? 'Approved deliverables only' : 'All deliverables (unapproved marked DRAFT)'}`,
-        `Review status: ${reviewCounts.approved} of ${reviewCounts.total} approved`,
-        '',
-        'FILES INCLUDED:',
-        '- manifest.json        : Approval & draft status manifest for every exported deliverable',
-        '- campaign-handbook.md : Complete strategy, checklist, and included deliverables',
-        '- content/*.md         : Individual copy-ready deliverables',
-        emailPlainFiles.length > 0
-          ? '- emails/*.txt         : Ready-to-send SV & EN plain-text email files'
-          : '',
-        unapprovedIncluded.length > 0
-          ? '- UNAPPROVED.md        : List of draft / changes-requested deliverables requiring approval'
-          : '',
-        calItems.length ? '- calendar.ics         : Importable schedule for Google/Apple/Outlook' : '',
-        videoPromptPack ? '- video-prompts.txt    : Per-shot atmosphere & negative prompts for video models' : '',
-        '- package.json         : Full structured campaign backup & runLog',
-      ]
-        .filter(Boolean)
-        .join('\n'),
+      name: 'README.md',
+      content: readmeLines.join('\n'),
     },
     {
       name: 'manifest.json',
       content: JSON.stringify(manifest, null, 2),
+    },
+    {
+      name: 'strategy.md',
+      content: formatStrategyMarkdown(pkg.strategy),
     },
     {
       name: 'campaign-handbook.md',
@@ -515,6 +863,10 @@ export function buildCompletePackageZip(
     },
   ];
 
+  if (planMd) {
+    files.push({ name: 'plan.md', content: planMd });
+  }
+
   if (unapprovedIncluded.length > 0) {
     files.push({
       name: 'UNAPPROVED.md',
@@ -535,28 +887,193 @@ export function buildCompletePackageZip(
   }
 
   if (calItems.length > 0) {
-    files.push({
-      name: 'calendar.ics',
-      content: calendarToICS(calItems, pkg.name),
-    });
+    const ics = calendarToICS(calItems, pkg.name);
+    files.push(
+      { name: 'calendar.ics', content: ics },
+      { name: 'publishing-calendar.ics', content: ics }
+    );
+    if (calMarkdown) {
+      files.push({ name: 'publishing-calendar.md', content: calMarkdown });
+    }
+  }
+
+  if (adsCopyMd) {
+    files.push({ name: 'ads/copy.md', content: adsCopyMd });
+  }
+
+  if (renderedCreatives.length > 0) {
+    for (const creative of renderedCreatives) {
+      files.push({ name: creative.file, content: creative.bytes });
+    }
   }
 
   if (emailPlainFiles.length > 0) {
     files.push(...emailPlainFiles);
   }
 
+  if (landingExportFiles.length > 0) {
+    files.push(...landingExportFiles);
+  }
+
   if (videoPromptPack) {
-    files.push({
-      name: 'video-prompts.txt',
-      content: videoPromptPack,
-    });
+    files.push({ name: 'video-prompts.txt', content: videoPromptPack });
+  }
+
+  if (videoShots) {
+    files.push({ name: 'video/prompts.md', content: videoShots.promptsMd });
+    files.push(...videoShots.shots);
+  }
+
+  if (imagePromptsMd) {
+    files.push({ name: 'images/prompts.md', content: imagePromptsMd });
+  }
+
+  if (originalImageFiles.length > 0) {
+    files.push(...originalImageFiles);
   }
 
   const filename =
     scope === 'approved' ? `${slug}-approved-package.zip` : `${slug}-package.zip`;
 
+  return { filename, files };
+}
+
+export function buildCompletePackageZip(
+  pkg: CampaignPackage,
+  businessProfile?: BusinessProfile,
+  options?: BuildCompletePackageZipOptions
+): { filename: string; bytes: Uint8Array } {
+  const prepared = preparePackageArchiveEntries(pkg, businessProfile, options);
   return {
-    filename,
-    bytes: createZipBytes(files),
+    filename: prepared.filename,
+    bytes: createZipBytes(prepared.files),
+  };
+}
+
+export async function buildCompletePackageZipAsync(
+  pkg: CampaignPackage,
+  businessProfile?: BusinessProfile,
+  options?: BuildCompletePackageZipAsyncOptions
+): Promise<{ filename: string; bytes: Uint8Array }> {
+  const scope: PackageExportScope = options?.scope ?? 'all';
+  const includedDeliverables = filterDeliverablesForExport(pkg.deliverables, scope);
+  const includedIds = new Set(includedDeliverables.map((d) => d.id));
+  const includedCreatives = (pkg.creatives ?? []).filter((c) =>
+    includedIds.has(c.adDeliverableId)
+  );
+  const allAssets = options?.assets ?? [];
+  const assetById = new Map(allAssets.map((a) => [a.id, a]));
+
+  const renderedCreatives: Array<{
+    spec: import('../types').CreativeSpec;
+    file: string;
+    bytes: Uint8Array;
+  }> = [];
+  const usedCreativePaths = new Set<string>();
+
+  if (includedCreatives.length > 0) {
+    let defaultRenderer:
+      | ((
+          spec: import('../types').CreativeSpec,
+          photoAsset: import('../types').ImageAsset | undefined,
+          logoAsset: import('../types').ImageAsset | undefined
+        ) => Promise<{ bytes: Uint8Array; ext: 'jpg' | 'png' }>)
+      | undefined = options?.renderCreativeBytes;
+
+    if (!defaultRenderer && typeof document !== 'undefined') {
+      const { renderCreative } = await import('../media/renderCreative');
+      defaultRenderer = async (spec, photoAsset, logoAsset) => {
+        const blob = await renderCreative(spec, photoAsset ?? null, spec.format, {
+          logoAsset: logoAsset ?? null,
+          showSafeZone: false,
+          mime: 'image/jpeg',
+          quality: 0.92,
+        });
+        return {
+          bytes: new Uint8Array(await blob.arrayBuffer()),
+          ext: 'jpg',
+        };
+      };
+    }
+
+    if (defaultRenderer) {
+      for (const spec of includedCreatives) {
+        const photoAsset = spec.assetId ? assetById.get(spec.assetId) : undefined;
+        const logoAsset = spec.logoOverlay?.assetId
+          ? assetById.get(spec.logoOverlay.assetId)
+          : undefined;
+        try {
+          const rendered = await defaultRenderer(spec, photoAsset, logoAsset);
+          let file = `ads/variant-${spec.variantIndex + 1}_${spec.format}.${rendered.ext}`;
+          if (usedCreativePaths.has(file)) {
+            const tag = spec.id.replace(/[^a-z0-9]/gi, '').slice(0, 4) || String(renderedCreatives.length + 1);
+            file = `ads/variant-${spec.variantIndex + 1}_${spec.format}_${tag}.${rendered.ext}`;
+          }
+          usedCreativePaths.add(file);
+          renderedCreatives.push({ spec, file, bytes: rendered.bytes });
+        } catch {
+          // Skip unreadable canvas renders cleanly without aborting text/HTML exports
+        }
+      }
+    }
+  }
+
+  const referencedAssetIds = new Set<string>();
+  for (const spec of includedCreatives) {
+    if (spec.assetId) referencedAssetIds.add(spec.assetId);
+    if (spec.logoOverlay?.assetId) referencedAssetIds.add(spec.logoOverlay.assetId);
+  }
+  for (const asset of allAssets) {
+    if (asset.packageId === pkg.id) {
+      referencedAssetIds.add(asset.id);
+    }
+  }
+
+  const assetProvenance: ManifestAssetProvenanceEntry[] = [];
+  const originalImageFiles: Array<{ name: string; content: Uint8Array }> = [];
+  const usedOriginalPaths = new Set<string>();
+
+  for (const assetId of referencedAssetIds) {
+    const asset = assetById.get(assetId);
+    if (!asset) continue;
+
+    let originalFile: string | undefined;
+    if (options?.includeOriginalImages && asset.blob) {
+      const ext = asset.mime === 'image/png' ? 'png' : 'jpg';
+      const baseSlug = slugifyFilePart(asset.name.replace(/\.[^.]+$/, ''), 'image');
+      const shortId = asset.id.replace(/[^a-z0-9]/gi, '').slice(0, 4) || 'asset';
+      let candidate = `images/originals/${baseSlug}-${shortId}.${ext}`;
+      if (usedOriginalPaths.has(candidate)) {
+        candidate = `images/originals/${baseSlug}-${originalImageFiles.length + 1}.${ext}`;
+      }
+      usedOriginalPaths.add(candidate);
+      originalFile = candidate;
+      originalImageFiles.push({
+        name: candidate,
+        content: new Uint8Array(await asset.blob.arrayBuffer()),
+      });
+    }
+
+    assetProvenance.push({
+      id: asset.id,
+      name: asset.name,
+      source: asset.source,
+      mime: asset.mime,
+      width: asset.width,
+      height: asset.height,
+      ...(asset.altText ? { altText: asset.altText } : {}),
+      ...(originalFile ? { originalFile } : {}),
+    });
+  }
+
+  const prepared = preparePackageArchiveEntries(pkg, businessProfile, options, {
+    renderedCreatives,
+    assetProvenance,
+    originalImageFiles,
+  });
+
+  return {
+    filename: prepared.filename,
+    bytes: createZipBytes(prepared.files),
   };
 }

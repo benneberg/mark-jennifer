@@ -17,6 +17,7 @@ const CONTENT_SECURITY_POLICY = [
   "img-src 'self' data: blob:",
   // Only the AI providers the app can call directly, plus the Pages origin itself.
   "connect-src 'self' https://api.groq.com https://openrouter.ai https://api.openai.com",
+  "frame-src 'self' about: blob:",
   "object-src 'none'",
   "base-uri 'self'",
   "frame-ancestors 'none'",
