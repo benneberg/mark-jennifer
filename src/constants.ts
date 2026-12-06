@@ -14,6 +14,7 @@ export const LS_KEYS = {
   LAST_MODEL: 'studio.lastModel',
   LAST_MODEL_BY_PROVIDER: 'studio.lastModelByProvider',
   ONBOARDED: 'studio.onboarded',
+  ONBOARDING_STATE: 'studio.onboardingState',
   RAIL_PINNED: 'studio.railPinned',
   JSON_MODE_SUPPORT: 'studio.jsonModeSupport',
 } as const;

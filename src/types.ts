@@ -14,7 +14,7 @@ export type ActivePanel =
   | 'profile'
   | null;
 
-export type WorkspaceView = 'chat' | 'campaigns' | 'modules';
+export type WorkspaceView = 'chat' | 'campaigns' | 'modules' | 'info';
 
 export interface Expert {
   id: string;
@@ -525,3 +525,95 @@ export interface ExportPackage {
     messages: ChatMessage[];
   }>;
 }
+
+export type OnboardingActionId =
+  | 'demo_mode'
+  | 'open_settings'
+  | 'open_profile'
+  | 'open_guardrails'
+  | 'open_winter_wizard'
+  | 'open_info'
+  | 'focus_chat';
+
+export type OnboardingIconId = 'sparkles' | 'shield' | 'message' | 'layers' | 'package';
+
+export interface OnboardingStep {
+  id: string;
+  title: string;
+  kicker: string;
+  explanation: string;
+  nextAction: string;
+  highlights: string[];
+  icon: OnboardingIconId;
+  actionButton?: {
+    label: string;
+    action: OnboardingActionId;
+  };
+}
+
+export interface OnboardingState {
+  version: number;
+  status: 'pending' | 'completed' | 'skipped';
+  lastStepIndex: number;
+  updatedAt: string;
+}
+
+export type InfoTabId = 'overview' | 'manual' | 'faq';
+
+export interface InfoOverviewCard {
+  id: string;
+  title: string;
+  summary: string;
+  points: string[];
+}
+
+export interface InfoWorkflowStep {
+  step: string;
+  title: string;
+  detail: string;
+}
+
+export interface InfoOverviewData {
+  headline: string;
+  subheadline: string;
+  whatItIs: string;
+  problemItSolves: string;
+  targetUsers: string[];
+  howItWorks: InfoWorkflowStep[];
+  whyValuable: InfoOverviewCard[];
+}
+
+export type ManualVisualId =
+  | 'workspace_map'
+  | 'ai_privacy'
+  | 'brand_dna_gate'
+  | 'plan_card_flow'
+  | 'creative_canvas'
+  | 'outreach_wordpress'
+  | 'zip_package_tree'
+  | 'followup_lineage';
+
+export interface ManualSection {
+  id: string;
+  title: string;
+  summary: string;
+  visualId: ManualVisualId;
+  steps: string[];
+  examples: Array<{ label: string; promptOrValue: string; outcome: string }>;
+  bestPractices: string[];
+  tips: string[];
+}
+
+export interface FaqItem {
+  id: string;
+  question: string;
+  answer: string;
+}
+
+export interface FaqCategory {
+  id: string;
+  title: string;
+  description: string;
+  items: FaqItem[];
+}
+

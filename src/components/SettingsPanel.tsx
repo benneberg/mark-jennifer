@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   Download,
+  PlayCircle,
   RefreshCw,
   ShieldCheck,
   Trash2,
@@ -37,6 +39,8 @@ interface SettingsPanelProps {
   onOpenGuardrails: () => void;
   onOpenProfile: () => void;
   onOpenImportExport: () => void;
+  onRestartOnboarding: () => void;
+  onOpenInfo: () => void;
   onClearAllData: () => Promise<void>;
   onUnlockDebug: () => void;
 }
@@ -66,6 +70,8 @@ export function SettingsPanel({
   onOpenGuardrails,
   onOpenProfile,
   onOpenImportExport,
+  onRestartOnboarding,
+  onOpenInfo,
   onClearAllData,
   onUnlockDebug,
 }: SettingsPanelProps) {
@@ -558,6 +564,22 @@ export function SettingsPanel({
             className="min-h-[42px] px-3 py-2 text-xs font-semibold rounded-full border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)] hover:border-[var(--border-strong)]"
           >
             Manage Experts
+          </button>
+          <button
+            type="button"
+            onClick={onRestartOnboarding}
+            className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-full border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)] hover:border-[var(--border-strong)]"
+          >
+            <PlayCircle className="w-3.5 h-3.5 text-[var(--tangerine)]" />
+            <span>Reset Onboarding</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenInfo}
+            className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-full border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)] hover:border-[var(--border-strong)]"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[var(--tangerine)]" />
+            <span>Guide &amp; FAQ</span>
           </button>
         </div>
       </section>

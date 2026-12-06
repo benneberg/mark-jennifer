@@ -21,6 +21,13 @@ import { useChat } from './hooks/useChat';
 import { createProvider, fetchAndCacheModels } from './providers';
 import { hasApiKey, saveApiKey } from './storage/crypto';
 import {
+  loadOnboardingState,
+  markOnboardingCompleted,
+  markOnboardingSkipped,
+  resetOnboardingState,
+  shouldAutoShowOnboarding,
+} from './storage/onboarding';
+import {
   clearAllStudioData,
   DEFAULT_SETTINGS,
   deleteLibraryItem,
@@ -56,6 +63,7 @@ import type {
   LibraryItem,
   LibraryItemType,
   ModelInfo,
+  OnboardingActionId,
   ProviderId,
   ToastItem,
   WorkspaceView,
@@ -74,6 +82,12 @@ const Wizard = lazy(() =>
 );
 const ImportExportModal = lazy(() =>
   import('./components/ImportExportModal').then((m) => ({ default: m.ImportExportModal }))
+);
+const InfoPage = lazy(() =>
+  import('./components/InfoPage').then((m) => ({ default: m.InfoPage }))
+);
+const OnboardingStepper = lazy(() =>
+  import('./components/OnboardingStepper').then((m) => ({ default: m.OnboardingStepper }))
 );
 
 function ViewFallback() {
@@ -106,6 +120,8 @@ export default function App() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardDraft, setWizardDraft] = useState<Partial<CampaignIntake> | null>(null);
   const [importExportOpen, setImportExportOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [onboardingInitialStep, setOnboardingInitialStep] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [debugOpen, setDebugOpen] = useState(
     () =>
@@ -330,6 +346,14 @@ export default function App() {
       setMessages(msgs);
       setHasKey(keyPresent);
 
+      const hasUserMessages = msgs.some((m) => m.role === 'user') || allChats.length > 1;
+      const hasPackages = loadedPackages.length > 0;
+      if (shouldAutoShowOnboarding({ hasUserMessages, hasPackages })) {
+        const savedOnboarding = loadOnboardingState();
+        setOnboardingInitialStep(savedOnboarding?.lastStepIndex ?? 0);
+        setOnboardingOpen(true);
+      }
+
       if (skippedCount > 0 || expRes.skipped > 0 || libRes.skipped > 0) {
         pushToast(
           'One item could not be loaded and was skipped. Export your data to back up what is readable.',
@@ -430,6 +454,60 @@ export default function App() {
     setWizardDraft(buildWinterBookingsPreset(businessProfile, settings.language));
     setWizardOpen(true);
   }, [businessProfile, settings.language]);
+
+  const handleRestartOnboarding = useCallback(() => {
+    resetOnboardingState();
+    setOnboardingInitialStep(0);
+    setActivePanel(null);
+    setMobileMenuOpen(false);
+    setOnboardingOpen(true);
+  }, []);
+
+  const handleCompleteOnboarding = useCallback(
+    (lastStepIndex: number) => {
+      markOnboardingCompleted(lastStepIndex);
+      setOnboardingOpen(false);
+      pushToast('Onboarding completed. Open Guide anytime from the top bar.', 'success');
+    },
+    [pushToast]
+  );
+
+  const handleSkipOnboarding = useCallback((lastStepIndex: number) => {
+    markOnboardingSkipped(lastStepIndex);
+    setOnboardingOpen(false);
+  }, []);
+
+  const handleOnboardingAction = useCallback(
+    (action: OnboardingActionId) => {
+      switch (action) {
+        case 'demo_mode':
+          void handleEnableDemoMode();
+          break;
+        case 'open_settings':
+          setActivePanel('settings');
+          break;
+        case 'open_profile':
+          setActivePanel('profile');
+          break;
+        case 'open_guardrails':
+          setActivePanel('guardrails');
+          break;
+        case 'open_winter_wizard':
+          openWinterBookingsWizard();
+          break;
+        case 'open_info':
+          setActivePanel(null);
+          setWorkspaceView('info');
+          break;
+        case 'focus_chat':
+          setActivePanel(null);
+          setWorkspaceView('chat');
+          composerInputRef.current?.focus();
+          break;
+      }
+    },
+    [composerInputRef, handleEnableDemoMode, openWinterBookingsWizard]
+  );
 
   // Desktop keyboard shortcuts
   useEffect(() => {
@@ -542,7 +620,7 @@ export default function App() {
           </button>
         </div>
 
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[var(--text-muted)]">
+        <nav className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium text-[var(--text-muted)]">
           <button
             type="button"
             onClick={() => setWorkspaceView('chat')}
@@ -569,6 +647,18 @@ export default function App() {
             }`}
           >
             Modules
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setWorkspaceView('info');
+              setActivePanel(null);
+            }}
+            className={`hover:text-[var(--text)] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 ${
+              workspaceView === 'info' && !activePanel ? 'text-[var(--text)] underline' : ''
+            }`}
+          >
+            Guide
           </button>
           <button
             type="button"
@@ -816,6 +906,24 @@ export default function App() {
               />
             </Suspense>
           )}
+
+          {workspaceView === 'info' && (
+            <Suspense fallback={<ViewFallback />}>
+              <InfoPage
+                businessName={brandDisplayName}
+                onStartOnboarding={handleRestartOnboarding}
+                onGoToChat={() => {
+                  setWorkspaceView('chat');
+                  setActivePanel(null);
+                  composerInputRef.current?.focus();
+                }}
+                onGoToCampaigns={() => {
+                  setWorkspaceView('campaigns');
+                  setActivePanel(null);
+                }}
+              />
+            </Suspense>
+          )}
         </main>
 
         {/* Drawer / Right Rail */}
@@ -881,6 +989,11 @@ export default function App() {
                   onOpenGuardrails={() => setActivePanel('guardrails')}
                   onOpenProfile={() => setActivePanel('profile')}
                   onOpenImportExport={() => setImportExportOpen(true)}
+                  onRestartOnboarding={handleRestartOnboarding}
+                  onOpenInfo={() => {
+                    setWorkspaceView('info');
+                    setActivePanel(null);
+                  }}
                   onClearAllData={async () => {
                     await clearAllStudioData();
                     await saveApiKey('groq', '', false);
@@ -1038,6 +1151,24 @@ export default function App() {
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
+                setActivePanel(null);
+                setWorkspaceView('info');
+              }}
+              className="w-full min-h-[48px] px-4 text-left text-sm font-medium rounded-2xl hover:bg-[var(--surface)] transition-colors"
+            >
+              Guide, Manual &amp; FAQ
+            </button>
+            <button
+              type="button"
+              onClick={handleRestartOnboarding}
+              className="w-full min-h-[48px] px-4 text-left text-sm font-medium rounded-2xl hover:bg-[var(--surface)] transition-colors"
+            >
+              Start Onboarding Tour
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
                 setWorkspaceView('chat');
                 handleNewChat();
               }}
@@ -1127,6 +1258,21 @@ export default function App() {
             onClose={() => setImportExportOpen(false)}
             onImportComplete={bootstrapStudio}
             onNotify={pushToast}
+          />
+        </Suspense>
+      )}
+
+      {onboardingOpen && (
+        <Suspense fallback={null}>
+          <OnboardingStepper
+            open={onboardingOpen}
+            initialStepIndex={onboardingInitialStep}
+            businessName={brandDisplayName}
+            isConfigured={isConfigured}
+            provider={settings.provider}
+            onComplete={handleCompleteOnboarding}
+            onSkip={handleSkipOnboarding}
+            onRunAction={handleOnboardingAction}
           />
         </Suspense>
       )}
