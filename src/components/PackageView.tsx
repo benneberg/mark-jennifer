@@ -24,17 +24,20 @@ import {
   calendarToICS,
   extractCalendarItems,
 } from '../campaign/exportPackage';
+import { computeReviewCounts } from '../campaign/review';
 import type {
   BusinessProfile,
   CampaignDeliverable,
   CampaignDeliverableKind,
   CampaignPackage,
+  DeliverableComment,
   LibraryItemType,
 } from '../types';
 import { formatDateTime } from '../utils/dates';
 import { SafeMarkdown } from '../utils/markdown';
 import { STRINGS } from '../i18n/strings';
 import { ConfirmModal } from './ConfirmModal';
+import { DeliverableComments } from './DeliverableComments';
 
 interface PackageViewProps {
   packages: CampaignPackage[];
@@ -57,7 +60,18 @@ interface PackageViewProps {
   onRegenerateDeliverable: (
     pkg: CampaignPackage,
     deliverable: CampaignDeliverable,
-    instruction: string
+    instruction: string,
+    resolvedCommentId?: string
+  ) => Promise<void>;
+  onAddDeliverableComment: (
+    pkgId: string,
+    deliverableId: string,
+    text: string
+  ) => Promise<DeliverableComment | null>;
+  onToggleCommentResolved: (
+    pkgId: string,
+    deliverableId: string,
+    commentId: string
   ) => Promise<void>;
   onCancelRegenerate: (deliverableId: string) => void;
   onUndoDeliverable: (pkgId: string, deliverableId: string) => Promise<void>;
@@ -115,6 +129,8 @@ export function PackageView({
   onToggleChecklistTask,
   onToggleDeliverableApprove,
   onRegenerateDeliverable,
+  onAddDeliverableComment,
+  onToggleCommentResolved,
   onCancelRegenerate,
   onUndoDeliverable,
   onSaveDeliverableToLibrary,
@@ -201,6 +217,8 @@ export function PackageView({
   const doneCount = activePkg.checklist.filter((c) => c.done).length;
   const totalCount = activePkg.checklist.length;
   const progressPct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+
+  const reviewCounts = computeReviewCounts(activePkg.deliverables);
 
   const failedOrPendingCount = activePkg.deliverables.filter(
     (d) => d.step === 'failed' || d.step === 'pending'
@@ -369,23 +387,46 @@ export function PackageView({
 
               <button
                 type="button"
+                disabled={reviewCounts.approved === 0}
+                title={
+                  reviewCounts.approved === 0
+                    ? STRINGS.review.exportApprovedHint
+                    : undefined
+                }
+                onClick={() => {
+                  const zip = buildCompletePackageZip(activePkg, businessProfile, {
+                    scope: 'approved',
+                  });
+                  triggerBlobDownload(zip.filename, new Uint8Array(zip.bytes), 'application/zip');
+                  onNotify(`Downloaded ${zip.filename}.`, 'success');
+                }}
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full bg-[var(--lime)] hover:bg-[var(--lime-hover)] text-[#181817] shadow-[var(--shadow)] disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Archive className="w-4 h-4" />
+                <span>{STRINGS.review.exportApprovedOnly}</span>
+              </button>
+
+              <button
+                type="button"
                 disabled={hasUnresolvedErrors || activePkg.deliverables.length === 0}
                 title={
                   activePkg.deliverables.length === 0
                     ? 'Generate the campaign package before downloading the ZIP'
                     : hasUnresolvedErrors
                       ? 'Resolve or override error-level honesty checks before downloading the full ZIP'
-                      : undefined
+                      : STRINGS.review.exportAllDraftNote
                 }
                 onClick={() => {
-                  const zip = buildCompletePackageZip(activePkg, businessProfile);
+                  const zip = buildCompletePackageZip(activePkg, businessProfile, {
+                    scope: 'all',
+                  });
                   triggerBlobDownload(zip.filename, new Uint8Array(zip.bytes), 'application/zip');
                   onNotify(`Downloaded ${zip.filename}.`, 'success');
                 }}
-                className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full bg-[var(--lime)] hover:bg-[var(--lime-hover)] text-[#181817] shadow-[var(--shadow)] disabled:opacity-40 disabled:cursor-not-allowed"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full glass-surface border border-[var(--border)] text-[var(--text)] hover:border-[var(--border-strong)] disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Archive className="w-4 h-4" />
-                <span>Download Complete Package (.zip)</span>
+                <span>{STRINGS.review.exportAll}</span>
               </button>
 
               <button
@@ -463,6 +504,48 @@ export function PackageView({
                 <span>Delete</span>
               </button>
             </div>
+
+            {activePkg.deliverables.length > 0 && (
+              <div
+                aria-label={STRINGS.review.barLabel}
+                className="p-3.5 rounded-[18px] bg-[var(--surface-muted)] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                    <span className="font-semibold text-[var(--text)]">
+                      {STRINGS.review.approvedOfTotal(
+                        reviewCounts.approved,
+                        reviewCounts.total
+                      )}
+                    </span>
+                    {reviewCounts.changesRequested > 0 && (
+                      <span className="font-mono-tabular text-[var(--tangerine)]">
+                        {STRINGS.review.changesRequestedCount(
+                          reviewCounts.changesRequested
+                        )}
+                      </span>
+                    )}
+                    {reviewCounts.draft > 0 && (
+                      <span className="font-mono-tabular text-[var(--text-muted)]">
+                        {STRINGS.review.draftCount(reviewCounts.draft)}
+                      </span>
+                    )}
+                  </div>
+                  {reviewCounts.approved < reviewCounts.total && (
+                    <p className="text-[11px] text-[var(--text-faint)]">
+                      {STRINGS.review.exportAllDraftNote}
+                    </p>
+                  )}
+                </div>
+
+                <div className="w-full sm:w-44 h-2 rounded-full bg-[var(--bg)] border border-[var(--border)] overflow-hidden shrink-0">
+                  <div
+                    className="h-full bg-[var(--lime)] transition-all"
+                    style={{ width: `${reviewCounts.approvalPct}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {hasUnresolvedErrors && (
               <p className="text-xs text-[var(--danger)]">
@@ -684,12 +767,24 @@ export function PackageView({
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] font-mono-tabular text-[var(--text-muted)] mt-0.5">
-                        {d.status === 'approved'
-                          ? d.overrideReason
-                            ? `Approved (override: ${d.overrideReason})`
-                            : 'Approved'
-                          : 'Draft'}
+                      <div className="text-[11px] font-mono-tabular text-[var(--text-muted)] mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span
+                          className={
+                            d.status === 'changes_requested'
+                              ? 'text-[var(--tangerine)] font-semibold'
+                              : d.status === 'approved'
+                                ? 'text-[var(--success)] font-semibold'
+                                : ''
+                          }
+                        >
+                          {d.status === 'approved'
+                            ? d.overrideReason
+                              ? `${STRINGS.review.statusLabels.approved} (override: ${d.overrideReason})`
+                              : STRINGS.review.statusLabels.approved
+                            : d.status === 'changes_requested'
+                              ? STRINGS.review.statusLabels.changes_requested
+                              : STRINGS.review.statusLabels.draft}
+                        </span>
                         {d.repaired ? ' · Adjusted to match your rules' : ''}
                         {!isStepPendingOrFailed &&
                           (d.lintIssues.length === 0
@@ -963,6 +1058,24 @@ export function PackageView({
                         ? 'This deliverable failed to build.'
                         : 'Waiting for generation…'}
                     </p>
+                  )}
+
+                  {(!isStepPendingOrFailed || (d.comments?.length ?? 0) > 0) && (
+                    <DeliverableComments
+                      deliverable={d}
+                      disabled={isStepPendingOrFailed || pkgGenerating}
+                      isRegeneratingThis={isRegeneratingThis}
+                      anyRegenerating={Boolean(regeneratingDeliverableId) || pkgGenerating}
+                      onAddComment={(text) =>
+                        onAddDeliverableComment(activePkg.id, d.id, text)
+                      }
+                      onToggleResolve={(commentId) =>
+                        onToggleCommentResolved(activePkg.id, d.id, commentId)
+                      }
+                      onRegenerateWithComment={(instruction, commentId) =>
+                        onRegenerateDeliverable(activePkg, d, instruction, commentId)
+                      }
+                    />
                   )}
                 </article>
               );

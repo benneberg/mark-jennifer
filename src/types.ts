@@ -347,6 +347,16 @@ export interface CampaignCalendarItem {
   cta?: string;
 }
 
+export interface DeliverableComment {
+  id: string;
+  text: string;
+  createdAt: string;
+  resolved?: boolean;
+  author: 'owner';
+}
+
+export type DeliverableReviewStatus = 'draft' | 'changes_requested' | 'approved';
+
 export interface CampaignDeliverableRevision {
   markdown: string;
   structured: unknown;
@@ -364,7 +374,8 @@ export interface CampaignDeliverable {
   structured: unknown;
   lintIssues: HonestyLintIssue[];
   repaired: boolean;
-  status: 'draft' | 'approved';
+  status: DeliverableReviewStatus;
+  comments?: DeliverableComment[];
   step?: StepStatus;
   error?: { code: string; message: string };
   attempts?: number;

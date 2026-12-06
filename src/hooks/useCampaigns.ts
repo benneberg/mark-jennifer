@@ -12,19 +12,28 @@ import {
   planToIntake,
   type PlanEditCommand,
 } from '../campaign/plan';
+import {
+  addCommentToDeliverable,
+  applyRegenerationWithCommentResolution,
+  applyUndoDeliverableRevision,
+  createKeyedAsyncQueue,
+  hasUnresolvedComments,
+  toggleDeliverableCommentResolved,
+} from '../campaign/review';
 import { formatStrategyMarkdown } from '../campaign/schemas';
+import { STRINGS } from '../i18n/strings';
 import { idbGet } from '../storage/db';
 import { deletePackage, savePackage } from '../storage/entities';
 import type {
   AppSettings,
   BusinessProfile,
   CampaignDeliverable,
-  CampaignDeliverableRevision,
   CampaignIntake,
   CampaignPackage,
   CampaignPlan,
   CampaignRunStepLog,
   DebugEntry,
+  DeliverableComment,
   Guardrails,
   PackageStatus,
   ToastItem,
@@ -75,7 +84,7 @@ export function useCampaigns({
   }, [packages]);
 
   const abortMapRef = useRef<Map<string, AbortController>>(new Map());
-  const updateQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
+  const updateQueueRef = useRef(createKeyedAsyncQueue());
 
   const computeSummary = useCallback(
     (pkg: CampaignPackage, deliverables: CampaignDeliverable[]): CampaignPackage['lintSummary'] => {
@@ -120,34 +129,22 @@ export function useCampaigns({
     (
       pkgId: string,
       updater: (latest: CampaignPackage) => CampaignPackage
-    ): Promise<CampaignPackage | null> => {
-      const prevTask = updateQueueRef.current.get(pkgId) ?? Promise.resolve();
-      const nextTask = prevTask
-        .catch(() => undefined)
-        .then(async () => {
-          const current =
-            packagesRef.current.find((p) => p.id === pkgId) ??
-            (await idbGet<CampaignPackage>('packages', pkgId));
-          if (!current) return null;
+    ): Promise<CampaignPackage | null> =>
+      updateQueueRef.current.enqueue(pkgId, async () => {
+        const current =
+          packagesRef.current.find((p) => p.id === pkgId) ??
+          (await idbGet<CampaignPackage>('packages', pkgId));
+        if (!current) return null;
 
-          const next = updater(current);
-          await savePackage(next);
-          setPackages((prev) => {
-            const mapped = prev.map((p) => (p.id === pkgId ? next : p));
-            packagesRef.current = mapped;
-            return mapped;
-          });
-          return next;
+        const next = updater(current);
+        await savePackage(next);
+        setPackages((prev) => {
+          const mapped = prev.map((p) => (p.id === pkgId ? next : p));
+          packagesRef.current = mapped;
+          return mapped;
         });
-
-      updateQueueRef.current.set(pkgId, nextTask);
-      nextTask.finally(() => {
-        if (updateQueueRef.current.get(pkgId) === nextTask) {
-          updateQueueRef.current.delete(pkgId);
-        }
-      });
-      return nextTask;
-    },
+        return next;
+      }),
     []
   );
 
@@ -516,7 +513,8 @@ export function useCampaigns({
     async (
       pkg: CampaignPackage,
       deliverable: CampaignDeliverable,
-      instruction: string
+      instruction: string,
+      resolvedCommentId?: string
     ) => {
       if (!isConfigured) {
         pushToast('Add an API key or enable Demo Mode in Settings first.', 'info');
@@ -562,31 +560,9 @@ export function useCampaigns({
         });
 
         await updatePackage(latestSnapshot.id, (freshPkg) => {
-          const prevDeliv = freshPkg.deliverables.find((d) => d.id === deliverable.id);
-          const nextHistory: CampaignDeliverableRevision[] = prevDeliv?.markdown
-            ? [
-                ...(prevDeliv.history ?? []),
-                {
-                  markdown: prevDeliv.markdown,
-                  structured: prevDeliv.structured,
-                  lintIssues: prevDeliv.lintIssues,
-                  createdAt: prevDeliv.createdAt,
-                },
-              ].slice(-2)
-            : prevDeliv?.history ?? [];
-
           const nextDeliverables = freshPkg.deliverables.map((d) =>
             d.id === deliverable.id
-              ? {
-                  ...regenerated,
-                  id: deliverable.id,
-                  specId: deliverable.specId,
-                  audience: deliverable.audience,
-                  title: deliverable.title,
-                  status: 'draft' as const,
-                  overrideReason: undefined,
-                  history: nextHistory,
-                }
+              ? applyRegenerationWithCommentResolution(d, regenerated, resolvedCommentId)
               : d
           );
 
@@ -657,20 +633,9 @@ export function useCampaigns({
   const undoDeliverableRevision = useCallback(
     async (pkgId: string, deliverableId: string) => {
       await updatePackage(pkgId, (freshPkg) => {
-        const nextDeliverables = freshPkg.deliverables.map((d) => {
-          if (d.id !== deliverableId || !d.history?.length) return d;
-          const prevRevision = d.history[d.history.length - 1];
-          return {
-            ...d,
-            markdown: prevRevision.markdown,
-            structured: prevRevision.structured,
-            lintIssues: prevRevision.lintIssues,
-            createdAt: prevRevision.createdAt,
-            status: 'draft' as const,
-            overrideReason: undefined,
-            history: d.history.slice(0, -1),
-          };
-        });
+        const nextDeliverables = freshPkg.deliverables.map((d) =>
+          d.id === deliverableId ? applyUndoDeliverableRevision(d) : d
+        );
         return {
           ...freshPkg,
           deliverables: nextDeliverables,
@@ -681,6 +646,63 @@ export function useCampaigns({
       pushToast('Restored previous deliverable revision.', 'info');
     },
     [computeSummary, pushToast, updatePackage]
+  );
+
+  const addDeliverableComment = useCallback(
+    async (
+      pkgId: string,
+      deliverableId: string,
+      text: string,
+      options?: { silentToast?: boolean }
+    ): Promise<DeliverableComment | null> => {
+      if (!text.trim()) return null;
+      let createdComment: DeliverableComment | null = null;
+      let reopenedFromApproved = false;
+
+      await updatePackage(pkgId, (freshPkg) => {
+        const target = freshPkg.deliverables.find((d) => d.id === deliverableId);
+        if (!target) return freshPkg;
+
+        const res = addCommentToDeliverable(target, text);
+        createdComment = res.comment;
+        reopenedFromApproved = res.reopenedFromApproved;
+
+        return {
+          ...freshPkg,
+          deliverables: freshPkg.deliverables.map((d) =>
+            d.id === deliverableId ? res.deliverable : d
+          ),
+          updatedAt: nowIso(),
+        };
+      });
+
+      if (!options?.silentToast && createdComment) {
+        pushToast(
+          reopenedFromApproved
+            ? STRINGS.review.reopenedFromApprovedNotice
+            : 'Comment added and status set to Changes requested.',
+          'info'
+        );
+      }
+
+      return createdComment;
+    },
+    [pushToast, updatePackage]
+  );
+
+  const toggleCommentResolved = useCallback(
+    async (pkgId: string, deliverableId: string, commentId: string) => {
+      await updatePackage(pkgId, (freshPkg) => ({
+        ...freshPkg,
+        deliverables: freshPkg.deliverables.map((d) =>
+          d.id === deliverableId
+            ? toggleDeliverableCommentResolved(d, commentId)
+            : d
+        ),
+        updatedAt: nowIso(),
+      }));
+    },
+    [updatePackage]
   );
 
   const toggleChecklistTask = useCallback(
@@ -708,7 +730,11 @@ export function useCampaigns({
             ...freshPkg,
             deliverables: freshPkg.deliverables.map((d) =>
               d.id === deliverableId
-                ? { ...d, status: 'draft', overrideReason: undefined }
+                ? {
+                    ...d,
+                    status: hasUnresolvedComments(d) ? 'changes_requested' : 'draft',
+                    overrideReason: undefined,
+                  }
                 : d
             ),
             updatedAt: nowIso(),
@@ -778,6 +804,8 @@ export function useCampaigns({
     retryFailed,
     regenerateDeliverable,
     undoDeliverableRevision,
+    addDeliverableComment,
+    toggleCommentResolved,
     toggleChecklistTask,
     toggleDeliverableApprove,
     removePackageById,

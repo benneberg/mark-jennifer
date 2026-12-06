@@ -62,4 +62,33 @@ export const STRINGS = {
       fb_link_1_91x1: 'FB Link 1.91:1',
     },
   },
+  review: {
+    barLabel: 'Package review',
+    approvedOfTotal: (approved: number, total: number) =>
+      `${approved} of ${total} approved`,
+    changesRequestedCount: (count: number) =>
+      `${count} with changes requested`,
+    draftCount: (count: number) => `${count} draft`,
+    statusLabels: {
+      draft: 'Draft',
+      changes_requested: 'Changes requested',
+      approved: 'Approved',
+    },
+    commentsHeading: 'Comments',
+    commentFieldLabel: 'Comment',
+    commentPlaceholder: 'Write a review note, edit request, or detail to change…',
+    addCommentButton: 'Add comment',
+    regenerateWithCommentButton: 'Regenerate with this comment',
+    regeneratingButton: 'Regenerating…',
+    resolveButton: 'Resolve',
+    reopenButton: 'Reopen',
+    resolvedBadge: 'Resolved',
+    openBadge: 'Open',
+    reopenedFromApprovedNotice:
+      'Moved back to Changes requested because a new comment was added.',
+    exportApprovedOnly: 'Export approved only (.zip)',
+    exportApprovedHint: 'Approve at least one deliverable to export approved only.',
+    exportAll: 'Export all (.zip)',
+    exportAllDraftNote: 'Marks unapproved items as DRAFT in manifest.json.',
+  },
 } as const;

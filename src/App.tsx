@@ -221,6 +221,8 @@ export default function App() {
     retryFailed,
     regenerateDeliverable,
     undoDeliverableRevision,
+    addDeliverableComment,
+    toggleCommentResolved,
     toggleChecklistTask,
     toggleDeliverableApprove,
     removePackageById,
@@ -738,9 +740,11 @@ export default function App() {
                 onRetryFailed={retryFailed}
                 onToggleChecklistTask={toggleChecklistTask}
                 onToggleDeliverableApprove={toggleDeliverableApprove}
-                onRegenerateDeliverable={(pkg, d, instruction) =>
-                  regenerateDeliverable(pkg, d, instruction)
+                onRegenerateDeliverable={(pkg, d, instruction, resolvedCommentId) =>
+                  regenerateDeliverable(pkg, d, instruction, resolvedCommentId)
                 }
+                onAddDeliverableComment={addDeliverableComment}
+                onToggleCommentResolved={toggleCommentResolved}
                 onCancelRegenerate={cancelOperation}
                 onUndoDeliverable={undoDeliverableRevision}
                 onSaveDeliverableToLibrary={(pkg, d, type) =>

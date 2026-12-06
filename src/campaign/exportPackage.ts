@@ -6,6 +6,11 @@ import type {
   CampaignPackage,
 } from '../types';
 import { formatStrategyMarkdown, type VideoShotItem } from './schemas';
+import {
+  computeReviewCounts,
+  filterDeliverablesForExport,
+  type PackageExportScope,
+} from './review';
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -150,7 +155,14 @@ export function buildPackageHandbookMarkdown(
   ];
 
   for (const d of pkg.deliverables) {
+    const statusTag =
+      d.status === 'approved'
+        ? 'Approved'
+        : d.status === 'changes_requested'
+          ? 'DRAFT (Changes requested)'
+          : 'DRAFT';
     parts.push('---', '', `## ${d.title}`);
+    parts.push(`> **Review status:** ${statusTag}`, '');
     if (d.overrideReason) {
       parts.push(`> *Approved with override: ${d.overrideReason}*`, '');
     }
@@ -287,10 +299,31 @@ export function createZipBytes(files: Array<{ name: string; content: string }>):
   return output;
 }
 
+export interface BuildCompletePackageZipOptions {
+  scope?: PackageExportScope;
+}
+
+function deliverableExportPath(d: CampaignDeliverable, idx: number): string {
+  const aud =
+    d.kind === 'email'
+      ? d.audience ?? (d.structured as { audience?: string } | null)?.audience
+      : undefined;
+  const suffix = aud ? `-${aud.replace(/_/g, '-')}` : '';
+  return `content/${pad2(idx + 1)}-${d.kind}${suffix}.md`;
+}
+
 export function buildCompletePackageZip(
   pkg: CampaignPackage,
-  businessProfile?: BusinessProfile
+  businessProfile?: BusinessProfile,
+  options?: BuildCompletePackageZipOptions
 ): { filename: string; bytes: Uint8Array } {
+  const scope: PackageExportScope = options?.scope ?? 'all';
+  const includedDeliverables = filterDeliverablesForExport(pkg.deliverables, scope);
+  const scopedPkg: CampaignPackage = {
+    ...pkg,
+    deliverables: includedDeliverables,
+  };
+
   const slug =
     pkg.name
       .toLowerCase()
@@ -298,8 +331,42 @@ export function buildCompletePackageZip(
       .replace(/^-|-$/g, '')
       .slice(0, 42) || 'campaign-package';
 
-  const calItems = extractCalendarItems(pkg.deliverables);
-  const videoPromptPack = buildVideoPromptPack(pkg, businessProfile);
+  const calItems = extractCalendarItems(includedDeliverables);
+  const videoPromptPack = buildVideoPromptPack(scopedPkg, businessProfile);
+  const reviewCounts = computeReviewCounts(pkg.deliverables);
+  const unapprovedIncluded = includedDeliverables.filter((d) => d.status !== 'approved');
+
+  const manifest = {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    exportScope: scope,
+    packageId: pkg.id,
+    packageName: pkg.name,
+    packageStatus: pkg.status,
+    reviewSummary: {
+      approved: reviewCounts.approved,
+      changesRequested: reviewCounts.changesRequested,
+      draft: reviewCounts.draft,
+      total: reviewCounts.total,
+    },
+    includedCount: includedDeliverables.length,
+    unapprovedIncludedCount: unapprovedIncluded.length,
+    lintSummary: pkg.lintSummary,
+    deliverables: includedDeliverables.map((d, idx) => ({
+      id: d.id,
+      ...(d.specId ? { specId: d.specId } : {}),
+      kind: d.kind,
+      title: d.title,
+      ...(d.audience ? { audience: d.audience } : {}),
+      file: deliverableExportPath(d, idx),
+      status: d.status,
+      draft: d.status !== 'approved',
+      reviewState: d.status === 'approved' ? 'approved' : 'DRAFT',
+      ...(d.overrideReason ? { overrideReason: d.overrideReason } : {}),
+      commentCount: d.comments?.length ?? 0,
+      unresolvedCommentCount: (d.comments ?? []).filter((c) => !c.resolved).length,
+    })),
+  };
 
   const files: Array<{ name: string; content: string }> = [
     {
@@ -312,10 +379,16 @@ export function buildCompletePackageZip(
         `Window: ${pkg.intake.dateWindow}`,
         `Open capacity: ${pkg.intake.openNightsOrCapacity}`,
         `Budget ceiling: ${pkg.intake.budgetCeiling}`,
+        `Export scope: ${scope === 'approved' ? 'Approved deliverables only' : 'All deliverables (unapproved marked DRAFT)'}`,
+        `Review status: ${reviewCounts.approved} of ${reviewCounts.total} approved`,
         '',
         'FILES INCLUDED:',
-        '- campaign-handbook.md : Complete strategy, checklist, and all deliverables',
+        '- manifest.json        : Approval & draft status manifest for every exported deliverable',
+        '- campaign-handbook.md : Complete strategy, checklist, and included deliverables',
         '- content/*.md         : Individual copy-ready deliverables',
+        unapprovedIncluded.length > 0
+          ? '- UNAPPROVED.md        : List of draft / changes-requested deliverables requiring approval'
+          : '',
         calItems.length ? '- calendar.ics         : Importable schedule for Google/Apple/Outlook' : '',
         videoPromptPack ? '- video-prompts.txt    : Per-shot atmosphere & negative prompts for video models' : '',
         '- package.json         : Full structured campaign backup & runLog',
@@ -324,25 +397,53 @@ export function buildCompletePackageZip(
         .join('\n'),
     },
     {
-      name: 'campaign-handbook.md',
-      content: buildPackageHandbookMarkdown(pkg, businessProfile),
+      name: 'manifest.json',
+      content: JSON.stringify(manifest, null, 2),
     },
-    ...pkg.deliverables.map((d, idx) => {
-      const aud =
-        d.kind === 'email'
-          ? d.audience ?? (d.structured as { audience?: string } | null)?.audience
-          : undefined;
-      const suffix = aud ? `-${aud.replace(/_/g, '-')}` : '';
+    {
+      name: 'campaign-handbook.md',
+      content: buildPackageHandbookMarkdown(scopedPkg, businessProfile),
+    },
+    ...includedDeliverables.map((d, idx) => {
+      const draftBanner =
+        d.status === 'approved'
+          ? ''
+          : `> **Status: DRAFT (${
+              d.status === 'changes_requested' ? 'Changes requested' : 'Draft'
+            }) — Review and approve before publishing.**\n\n`;
       return {
-        name: `content/${pad2(idx + 1)}-${d.kind}${suffix}.md`,
-        content: `# ${d.title}\n\n${d.markdown || '_Pending generation._'}\n`,
+        name: deliverableExportPath(d, idx),
+        content: `# ${d.title}\n\n${draftBanner}${d.markdown || '_Pending generation._'}\n`,
       };
     }),
     {
       name: 'package.json',
-      content: JSON.stringify({ businessProfile, campaignPackage: pkg }, null, 2),
+      content: JSON.stringify(
+        { businessProfile, exportScope: scope, campaignPackage: scopedPkg },
+        null,
+        2
+      ),
     },
   ];
+
+  if (unapprovedIncluded.length > 0) {
+    files.push({
+      name: 'UNAPPROVED.md',
+      content: [
+        `# Unapproved Deliverables (${unapprovedIncluded.length})`,
+        '',
+        'The deliverables below were exported as **DRAFT** and have not been approved yet:',
+        '',
+        ...unapprovedIncluded.map((d) => {
+          const openComments = (d.comments ?? []).filter((c) => !c.resolved).length;
+          return `- **${d.title}** — status: \`${d.status}\` (marked \`DRAFT\` in manifest.json${
+            openComments > 0 ? `, ${openComments} open comment(s)` : ''
+          })`;
+        }),
+        '',
+      ].join('\n'),
+    });
+  }
 
   if (calItems.length > 0) {
     files.push({
@@ -358,8 +459,11 @@ export function buildCompletePackageZip(
     });
   }
 
+  const filename =
+    scope === 'approved' ? `${slug}-approved-package.zip` : `${slug}-package.zip`;
+
   return {
-    filename: `${slug}-package.zip`,
+    filename,
     bytes: createZipBytes(files),
   };
 }
