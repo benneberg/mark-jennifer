@@ -12,9 +12,12 @@ import type {
   CampaignDeliverableKind,
   CampaignIntake,
   CampaignPackage,
+  CampaignPlan,
   CampaignRunStepLog,
   CampaignStrategy,
   ChatCompletionMessage,
+  DeliverableSpec,
+  EmailAudience,
   Guardrails,
   HonestyLintIssue,
   PackageStatus,
@@ -24,6 +27,7 @@ import { getLocalIsoDate, nowIso } from '../utils/dates';
 import { generateId } from '../utils/id';
 import { type JsonSchemaNode } from '../utils/validate';
 import { lintCampaignOutput } from './honestyLint';
+import { formatEmailAudienceLabel } from './plan';
 import {
   extractJsonObject,
   formatDeliverableMarkdown,
@@ -69,7 +73,10 @@ export function getRecommendedConcurrency(providerId: ProviderId, modelId: strin
   return 2;
 }
 
-function buildSchemaShapeInstruction(kind: 'strategy' | CampaignDeliverableKind): string {
+function buildSchemaShapeInstruction(
+  kind: 'strategy' | CampaignDeliverableKind,
+  spec?: DeliverableSpec
+): string {
   switch (kind) {
     case 'strategy':
       return `{
@@ -105,6 +112,7 @@ function buildSchemaShapeInstruction(kind: 'strategy' | CampaignDeliverableKind)
     case 'email':
       return `{
   "schema_type": "email",
+  "audience": "${spec?.audience ?? 'past_guests | warm_inquiries | b2b_partners | opted_in_list'}",
   "subjectSv": "string (max 60 chars)",
   "subjectEn": "string (max 60 chars)",
   "previewText": "string",
@@ -124,7 +132,11 @@ function buildSchemaShapeInstruction(kind: 'strategy' | CampaignDeliverableKind)
     "primaryTextSv": "string",
     "primaryTextEn": "string",
     "cta": "string",
-    "visualDirection": "string"
+    "visualDirection": "string",
+    "formatNotes": {
+      "tiktok_9x16": "optional short trim note",
+      "ig_feed_4x5": "optional short note"
+    }
   }]
 }`;
     case 'calendar':
@@ -445,14 +457,54 @@ function computePackageStatus(deliverables: CampaignDeliverable[]): PackageStatu
   return 'failed';
 }
 
+function resolveDeliverableTitle(spec: DeliverableSpec): string {
+  if (spec.kind === 'image_prompts') return 'Image Prompts';
+  if (spec.kind === 'email' && spec.audience) {
+    const labelMap: Record<EmailAudience, string> = {
+      past_guests: 'Email: past guests',
+      warm_inquiries: 'Email: warm inquiries',
+      b2b_partners: 'Email: B2B & partner outreach',
+      opted_in_list: 'Email: opted-in list',
+    };
+    return labelMap[spec.audience] ?? DELIVERABLE_TITLES.email;
+  }
+  if (spec.kind === 'ad' && spec.count) {
+    return `${DELIVERABLE_TITLES.ad} (${spec.count})`;
+  }
+  if (spec.kind === 'video' && spec.count) {
+    return `${DELIVERABLE_TITLES.video} (${spec.count} shots)`;
+  }
+  return DELIVERABLE_TITLES[spec.kind];
+}
+
+function resolveSpecsFromIntake(intake: CampaignIntake): Array<DeliverableSpec & { kind: CampaignDeliverableKind }> {
+  if (intake.specs && intake.specs.length > 0) {
+    return intake.specs.filter(
+      (s): s is DeliverableSpec & { kind: CampaignDeliverableKind } =>
+        s.enabled && s.kind !== 'image_prompts'
+    );
+  }
+  const deliverablesList =
+    intake.deliverables.length > 0
+      ? intake.deliverables
+      : (['social', 'email', 'video', 'calendar'] as CampaignDeliverableKind[]);
+  return deliverablesList.map((kind, idx) => ({
+    id: `spec-${kind}-${idx + 1}`,
+    kind,
+    enabled: true,
+    ...(kind === 'email' ? { audience: 'past_guests' as EmailAudience } : {}),
+  }));
+}
+
 function buildDeliverableUserPrompt(params: {
   kind: CampaignDeliverableKind;
+  spec?: DeliverableSpec;
   intake: CampaignIntake;
   strategy: CampaignStrategy;
   localTodayIso: string;
   extraContext?: string;
 }): string {
-  const { kind, intake, strategy, localTodayIso, extraContext } = params;
+  const { kind, spec, intake, strategy, localTodayIso, extraContext } = params;
   const intakeJson = JSON.stringify(intake, null, 2);
   const strategyContext = buildStrategyContextBlock(strategy);
   const effectiveStart =
@@ -465,6 +517,38 @@ function buildDeliverableUserPrompt(params: {
     ? `, ONLY using selected channels (${intake.channels.join(', ')})`
     : '';
 
+  const specLines: string[] = [];
+  if (spec) {
+    if (kind === 'email' && spec.audience) {
+      specLines.push(
+        `- Email audience: "${spec.audience}" (${formatEmailAudienceLabel(spec.audience)}). You MUST set "audience": "${spec.audience}" in JSON and write specifically for this audience.`
+      );
+      if (spec.audience === 'b2b_partners') {
+        specLines.push(
+          '- Consent & tone: address only opted-in B2B / tourism / hospitality partners concisely with clear collaboration value.'
+        );
+      }
+    }
+    if (kind === 'ad' && spec.count) {
+      specLines.push(
+        `- Variant count: return EXACTLY ${spec.count} distinct ad variants in the "variants" array.`
+      );
+    }
+    if (kind === 'ad' && spec.formats && spec.formats.length > 0) {
+      specLines.push(
+        `- Target ad formats: ${spec.formats.join(', ')}. Include optional "formatNotes" keys for trimming or crop framing guidance.`
+      );
+    }
+    if (kind === 'video' && spec.count) {
+      specLines.push(
+        `- Shot count: return EXACTLY ${spec.count} atmospheric shots in the "shots" array.`
+      );
+    }
+    if (spec.note?.trim()) {
+      specLines.push(`- Owner note for this deliverable: ${spec.note.trim()}`);
+    }
+  }
+
   const extraRule =
     kind === 'calendar'
       ? `\nSchedule rules: use valid YYYY-MM-DD dates on or after ${effectiveStart}${endWindowNote}${maxPostsNote}${selectedChannelsNote}.`
@@ -472,16 +556,20 @@ function buildDeliverableUserPrompt(params: {
         ? '\nEach shot must use one continuous slow move or static frame, one sensory feeling, and obey the reference-photo rule strictly across scene, camera, lightAndColor, and feeling.'
         : '';
 
+  const specBlock = specLines.length
+    ? `\n\nHARD SPECIFICATION REQUIREMENTS:\n${specLines.join('\n')}`
+    : '';
+
   return `Generate the "${kind}" deliverable JSON grounded in the intake and unified Campaign Spine below. Keep offer, CTA, and message pillars consistent with the strategy.
 
 Intake:
 ${intakeJson}
 
 Campaign Strategy & Spine:
-${strategyContext}${extraRule}${extraContext ? `\n\nAdditional guidance:\n${extraContext}` : ''}
+${strategyContext}${extraRule}${specBlock}${extraContext ? `\n\nAdditional guidance:\n${extraContext}` : ''}
 
 Required JSON schema shape:
-${buildSchemaShapeInstruction(kind)}`;
+${buildSchemaShapeInstruction(kind, spec)}`;
 }
 
 async function executeDeliverablePool(params: {
@@ -547,13 +635,20 @@ async function executeDeliverablePool(params: {
       const idx = indicesToRun[nextPos];
       const target = workingPkg.deliverables[idx];
       const kind = target.kind;
+      const matchingSpec: DeliverableSpec =
+        workingPkg.intake.specs?.find((s) => s.id === target.specId) ?? {
+          id: target.specId ?? target.id,
+          kind,
+          enabled: true,
+          ...(target.audience ? { audience: target.audience } : {}),
+        };
 
       workingPkg.deliverables[idx] = {
         ...target,
         step: 'running',
         error: undefined,
       };
-      onProgress?.(`Creating ${DELIVERABLE_TITLES[kind]}…`, completedCount + 1, totalToRun);
+      onProgress?.(`Creating ${target.title || DELIVERABLE_TITLES[kind]}…`, completedCount + 1, totalToRun);
       await emitUpdate();
 
       const stepStart = performance.now();
@@ -564,11 +659,12 @@ async function executeDeliverablePool(params: {
           systemPrompt,
           userPrompt: buildDeliverableUserPrompt({
             kind,
+            spec: matchingSpec,
             intake: workingPkg.intake,
             strategy: workingPkg.strategy,
             localTodayIso,
           }),
-          schema: getDeliverableSchema(kind),
+          schema: getDeliverableSchema(kind, matchingSpec),
           temperature: kind === 'calendar' || kind === 'research' ? 0.25 : 0.35,
           maxTokens: DELIVERABLE_MAX_TOKENS,
           signal,
@@ -577,6 +673,14 @@ async function executeDeliverablePool(params: {
             if (kind === 'calendar') {
               const items = (parsed as { items?: CampaignCalendarItem[] }).items ?? [];
               errs.push(...validateCalendarSemantics(items, workingPkg.intake, localTodayIso));
+            }
+            if (kind === 'email' && matchingSpec.audience) {
+              const gotAud = (parsed as { audience?: string }).audience;
+              if (gotAud !== matchingSpec.audience) {
+                errs.push(
+                  `$.audience: expected "${matchingSpec.audience}", got "${String(gotAud ?? '')}".`
+                );
+              }
             }
             return errs;
           },
@@ -597,8 +701,14 @@ async function executeDeliverablePool(params: {
             ),
         });
 
+        const parsedAudience =
+          kind === 'email'
+            ? ((res.data as { audience?: EmailAudience }).audience ?? target.audience)
+            : target.audience;
+
         workingPkg.deliverables[idx] = {
           ...workingPkg.deliverables[idx],
+          ...(parsedAudience ? { audience: parsedAudience } : {}),
           markdown: formatDeliverableMarkdown(kind, res.data),
           structured: res.data,
           lintIssues: res.lintIssues,
@@ -685,6 +795,8 @@ export async function generateCampaignPackage(params: {
   guardrails: Guardrails;
   businessProfile: BusinessProfile;
   sourceChatId?: string;
+  existingPackageId?: string;
+  plan?: CampaignPlan;
   concurrency?: number;
   signal: AbortSignal;
   onProgress?: (stepLabel: string, current: number, total: number) => void;
@@ -696,6 +808,8 @@ export async function generateCampaignPackage(params: {
     guardrails,
     businessProfile,
     sourceChatId,
+    existingPackageId,
+    plan,
     concurrency,
     signal,
     onProgress,
@@ -711,11 +825,8 @@ export async function generateCampaignPackage(params: {
     });
   }
 
-  const deliverablesList =
-    intake.deliverables.length > 0
-      ? intake.deliverables
-      : (['social', 'email', 'video', 'calendar'] as CampaignDeliverableKind[]);
-  const totalSteps = 1 + deliverablesList.length;
+  const resolvedSpecs = resolveSpecsFromIntake(intake);
+  const totalSteps = 1 + resolvedSpecs.length;
   const systemPrompt = buildEngineSystemPrompt({ guardrails, businessProfile, intake });
   const intakeJson = JSON.stringify(intake, null, 2);
 
@@ -757,10 +868,12 @@ export async function generateCampaignPackage(params: {
   }
 
   const ts = nowIso();
-  const pendingDeliverables: CampaignDeliverable[] = deliverablesList.map((kind) => ({
+  const pendingDeliverables: CampaignDeliverable[] = resolvedSpecs.map((spec) => ({
     id: generateId(),
-    kind,
-    title: DELIVERABLE_TITLES[kind],
+    specId: spec.id,
+    kind: spec.kind,
+    title: resolveDeliverableTitle(spec),
+    ...(spec.audience ? { audience: spec.audience } : {}),
     markdown: '',
     structured: null,
     lintIssues: [],
@@ -786,23 +899,28 @@ export async function generateCampaignPackage(params: {
   };
 
   const skeletonPkg: CampaignPackage = {
-    id: generateId(),
+    id: existingPackageId ?? generateId(),
     name: `${intake.goal} — ${intake.coreOffer.slice(0, 44)}`,
     status: 'generating',
-    intake,
+    intake: {
+      ...intake,
+      specs: resolvedSpecs,
+      deliverables: Array.from(new Set(resolvedSpecs.map((s) => s.kind))),
+    },
+    ...(plan ? { plan: { ...plan, status: 'generating' as const } } : {}),
     strategy,
     checklist,
     deliverables: pendingDeliverables,
     lintSummary: computeLintSummary(strategyRes.lintIssues, []),
     runLog: [strategyLog],
     ...(sourceChatId ? { sourceChatId } : {}),
-    createdAt: ts,
+    createdAt: plan?.createdAt ?? ts,
     updatedAt: ts,
   };
 
   await onUpdate?.(structuredClone(skeletonPkg));
 
-  return executeDeliverablePool({
+  const finishedPkg = await executeDeliverablePool({
     pkg: skeletonPkg,
     indicesToRun: pendingDeliverables.map((_, i) => i),
     settings,
@@ -814,6 +932,18 @@ export async function generateCampaignPackage(params: {
     onProgress: (label, done, total) => onProgress?.(label, done + 1, total + 1),
     onUpdate,
   });
+
+  if (finishedPkg.plan) {
+    const finalized: CampaignPackage = {
+      ...finishedPkg,
+      plan: { ...finishedPkg.plan, status: 'done' },
+      updatedAt: nowIso(),
+    };
+    await onUpdate?.(structuredClone(finalized));
+    return finalized;
+  }
+
+  return finishedPkg;
 }
 
 export async function retryFailedDeliverables(params: {
@@ -881,6 +1011,7 @@ export async function retryFailedDeliverables(params: {
 
 export async function generateSingleDeliverableModule(params: {
   kind: CampaignDeliverableKind;
+  spec?: DeliverableSpec;
   intake: CampaignIntake;
   settings: AppSettings;
   guardrails: Guardrails;
@@ -892,6 +1023,7 @@ export async function generateSingleDeliverableModule(params: {
 }): Promise<CampaignDeliverable> {
   const {
     kind,
+    spec,
     intake,
     settings,
     guardrails,
@@ -916,6 +1048,7 @@ export async function generateSingleDeliverableModule(params: {
   const userPrompt = strategy
     ? buildDeliverableUserPrompt({
         kind,
+        spec,
         intake,
         strategy,
         localTodayIso,
@@ -927,7 +1060,7 @@ export async function generateSingleDeliverableModule(params: {
         2
       )}\n${extraContext ? `Additional context:\n${extraContext}\n` : ''}${
         kind === 'calendar' ? `Use valid YYYY-MM-DD dates on or after ${localTodayIso}.\n` : ''
-      }\nRequired JSON schema shape:\n${buildSchemaShapeInstruction(kind)}`;
+      }\nRequired JSON schema shape:\n${buildSchemaShapeInstruction(kind, spec)}`;
 
   const stepStart = performance.now();
   try {
@@ -936,7 +1069,7 @@ export async function generateSingleDeliverableModule(params: {
       modelId,
       systemPrompt,
       userPrompt,
-      schema: getDeliverableSchema(kind),
+      schema: getDeliverableSchema(kind, spec),
       temperature: kind === 'calendar' || kind === 'research' ? 0.25 : 0.35,
       maxTokens: DELIVERABLE_MAX_TOKENS,
       signal,
@@ -945,6 +1078,14 @@ export async function generateSingleDeliverableModule(params: {
         if (kind === 'calendar') {
           const items = (parsed as { items?: CampaignCalendarItem[] }).items ?? [];
           errs.push(...validateCalendarSemantics(items, intake, localTodayIso));
+        }
+        if (kind === 'email' && spec?.audience) {
+          const gotAud = (parsed as { audience?: string }).audience;
+          if (gotAud !== spec.audience) {
+            errs.push(
+              `$.audience: expected "${spec.audience}", got "${String(gotAud ?? '')}".`
+            );
+          }
         }
         return errs;
       },
@@ -973,10 +1114,17 @@ export async function generateSingleDeliverableModule(params: {
       status: 'ready',
     });
 
+    const parsedAudience =
+      kind === 'email'
+        ? ((res.data as { audience?: EmailAudience }).audience ?? spec?.audience)
+        : undefined;
+
     return {
       id: generateId(),
+      ...(spec?.id ? { specId: spec.id } : {}),
       kind,
-      title: DELIVERABLE_TITLES[kind],
+      title: spec ? resolveDeliverableTitle(spec) : DELIVERABLE_TITLES[kind],
+      ...(parsedAudience ? { audience: parsedAudience } : {}),
       markdown: formatDeliverableMarkdown(kind, res.data),
       structured: res.data,
       lintIssues: res.lintIssues,

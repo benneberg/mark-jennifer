@@ -1,10 +1,13 @@
-import type { BusinessProfile, CampaignIntake } from '../types';
+import { applyPlanEdit, buildDefaultWinterPlan } from '../campaign/plan';
+import defaultBusinessJson from '../data/business.json';
+import type { BusinessProfile, CampaignIntake, CampaignPlan } from '../types';
 import { addDaysLocalIso, getLocalIsoDate } from '../utils/dates';
 
 export interface CampaignRouteSuggestion {
   label: string;
   summary: string;
   prefill: Partial<CampaignIntake>;
+  plan: CampaignPlan;
 }
 
 export function detectCampaignIntent(
@@ -25,13 +28,22 @@ export function detectCampaignIntent(
   const startDate = getLocalIsoDate();
   const endDate = addDaysLocalIso(startDate, 42);
 
-  const seasonWindow = /(winter|vinter|december|january|february|januari|februari)/i.test(lower)
-    ? `Winter season (${startDate} to ${endDate})`
+  const seasonWord = /(winter|vinter|december|january|february|januari|februari)/i.test(lower)
+    ? 'Winter'
     : /(spring|vår|april|may|maj)/i.test(lower)
-      ? `Spring shoulder season (${startDate} to ${endDate})`
+      ? 'Spring'
       : /(summer|sommar|june|july|august|juni|juli|augusti)/i.test(lower)
-        ? `Summer peak season (${startDate} to ${endDate})`
-        : `Next 6 weeks (${startDate} to ${endDate})`;
+        ? 'Summer'
+        : 'Seasonal';
+
+  const seasonWindow =
+    seasonWord === 'Winter'
+      ? `Winter season (${startDate} to ${endDate})`
+      : seasonWord === 'Spring'
+        ? `Spring shoulder season (${startDate} to ${endDate})`
+        : seasonWord === 'Summer'
+          ? `Summer peak season (${startDate} to ${endDate})`
+          : `Next 6 weeks (${startDate} to ${endDate})`;
 
   const channels: string[] = [];
   if (/\b(email|e-?mail|mejl|list|lista|guests?)\b/i.test(lower)) channels.push('Email');
@@ -47,20 +59,27 @@ export function detectCampaignIntent(
     '0 SEK (owned channels only)',
     'Paid ad test (capped)',
   ];
-  const budgetCeiling = parsedBudgetSek !== null && Number.isFinite(parsedBudgetSek)
-    ? `${parsedBudgetSek} SEK`
-    : /(not much money|no budget|zero budget|inte så mycket pengar)/i.test(lower)
-      ? fallbackBudgets[0]
-      : fallbackBudgets[1] ?? fallbackBudgets[0];
+  const budgetCeiling =
+    parsedBudgetSek !== null && Number.isFinite(parsedBudgetSek)
+      ? `${parsedBudgetSek} SEK`
+      : /(not much money|no budget|zero budget|inte så mycket pengar)/i.test(lower)
+        ? fallbackBudgets[0]
+        : fallbackBudgets[1] ?? fallbackBudgets[0];
 
   const isTightCapacity = /(half days?|halvdagar|limited|busy|inte mycket tid)/i.test(lower);
   const hoursPerWeek = isTightCapacity ? '3–5 hrs/week' : '5–8 hrs/week';
   const maxPostsPerWeek = isTightCapacity ? 2 : 3;
 
+  const bp = businessProfile ?? (defaultBusinessJson as BusinessProfile);
   const defaultOffer =
-    businessProfile?.defaultOffer ||
-    businessProfile?.offerings.slice(0, 2).join(' + ') ||
-    'Featured private seasonal stay';
+    bp.defaultOffer || bp.offerings.slice(0, 2).join(' + ') || 'Featured private seasonal stay';
+
+  let plan = buildDefaultWinterPlan(bp, startDate, {
+    title: `${seasonWord} bookings`,
+  });
+  if (/\b(video|videos|film)\b/i.test(lower)) {
+    plan = applyPlanEdit(plan, { type: 'toggle_spec', kind: 'video', enabled: true });
+  }
 
   return {
     label: `Build ${seasonWindow.split(' ')[0]} Campaign Package`,
@@ -84,5 +103,6 @@ export function detectCampaignIntent(
       hoursPerWeek,
       deliverables: ['social', 'email', 'calendar'],
     },
+    plan,
   };
 }

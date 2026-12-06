@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Menu, Moon, PanelRightClose, PanelRightOpen, Sun, X } from 'lucide-react';
+import { planToIntake } from './campaign/plan';
 import { buildWinterBookingsPreset } from './campaign/presets';
 import { BusinessProfileEditor } from './components/BusinessProfileEditor';
 import { ChatsPanel } from './components/ChatsPanel';
@@ -198,6 +199,9 @@ export default function App() {
     onOpenSettingsPanel: () => setActivePanel('settings'),
     onCloseMobilePanel: setActivePanel,
     onAddLibraryItem: (item) => setLibrary((prev) => [item, ...prev]),
+    onProposePlan: campaigns.proposePlanPackage,
+    onEditPlan: campaigns.editProposedPlan,
+    onConfirmPlan: campaigns.confirmAndGeneratePlan,
     pushToast,
     addDebugEntry,
   });
@@ -212,6 +216,8 @@ export default function App() {
     pkgProgressLabel,
     regeneratingDeliverableId,
     generatePackage,
+    editProposedPlan,
+    confirmAndGeneratePlan,
     retryFailed,
     regenerateDeliverable,
     undoDeliverableRevision,
@@ -291,7 +297,13 @@ export default function App() {
       setGuardrails(loadedGuardrails);
       setBusinessProfile(loadedProfile);
       setPackages(loadedPackages);
-      setActivePackageId((curr) => curr ?? loadedPackages[0]?.id ?? null);
+      setActivePackageId(
+        (curr) =>
+          curr ??
+          loadedPackages.find((p) => p.status !== 'draft')?.id ??
+          loadedPackages[0]?.id ??
+          null
+      );
       setLibrary(libRes.items);
       setChats(allChats.length > 0 ? allChats : [initialChat]);
       setActiveChat(initialChat);
@@ -648,6 +660,8 @@ export default function App() {
 
               <ChatList
                 messages={messages}
+                packages={packages}
+                pkgGenerating={pkgGenerating}
                 loading={loadingChat}
                 isConfigured={isConfigured}
                 streamingState={streamingState}
@@ -661,6 +675,23 @@ export default function App() {
                 onEnableDemoMode={handleEnableDemoMode}
                 onOpenCampaignBuilder={(prefill) => {
                   setWizardDraft(prefill);
+                  setWizardOpen(true);
+                }}
+                onEditPlan={(pkgId, cmd) => {
+                  void editProposedPlan(pkgId, cmd);
+                }}
+                onConfirmPlan={(pkgId) => {
+                  void confirmAndGeneratePlan(pkgId, activeChat?.id);
+                }}
+                onOpenPackage={(pkgId) => {
+                  setActivePackageId(pkgId);
+                  setWorkspaceView('campaigns');
+                }}
+                onOpenPlanAdvanced={(plan) => {
+                  const linked = packages.find((p) => p.id === plan.id);
+                  setWizardDraft(
+                    planToIntake(plan, businessProfile, settings.language, linked?.intake)
+                  );
                   setWizardOpen(true);
                 }}
                 onSaveToLibrary={handleSaveToLibrary}
@@ -701,6 +732,9 @@ export default function App() {
                   setWizardOpen(true);
                 }}
                 onNewWinterPackage={openWinterBookingsWizard}
+                onGenerateDraftPlan={(pkgId) => {
+                  void confirmAndGeneratePlan(pkgId, activeChat?.id);
+                }}
                 onRetryFailed={retryFailed}
                 onToggleChecklistTask={toggleChecklistTask}
                 onToggleDeliverableApprove={toggleDeliverableApprove}

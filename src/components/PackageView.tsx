@@ -33,6 +33,7 @@ import type {
 } from '../types';
 import { formatDateTime } from '../utils/dates';
 import { SafeMarkdown } from '../utils/markdown';
+import { STRINGS } from '../i18n/strings';
 import { ConfirmModal } from './ConfirmModal';
 
 interface PackageViewProps {
@@ -45,6 +46,7 @@ interface PackageViewProps {
   onSelectPackage: (id: string) => void;
   onNewPackage: () => void;
   onNewWinterPackage?: () => void;
+  onGenerateDraftPlan?: (pkgId: string) => void;
   onRetryFailed: (pkgId: string) => Promise<void>;
   onToggleChecklistTask: (pkgId: string, taskId: string) => Promise<void>;
   onToggleDeliverableApprove: (
@@ -108,6 +110,7 @@ export function PackageView({
   onSelectPackage,
   onNewPackage,
   onNewWinterPackage,
+  onGenerateDraftPlan,
   onRetryFailed,
   onToggleChecklistTask,
   onToggleDeliverableApprove,
@@ -260,9 +263,9 @@ export function PackageView({
               >
                 <div className="flex items-center justify-between gap-1.5">
                   <div className="text-sm font-medium text-[var(--text)] truncate">{pkg.name}</div>
-                  {pkg.status !== 'ready' && pkg.status !== 'draft' && pkg.status !== 'delivered' && (
+                  {(pkg.status !== 'ready' && pkg.status !== 'delivered') && (
                     <span className="text-[10px] font-mono-tabular uppercase px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--tangerine)] shrink-0">
-                      {pkg.status}
+                      {pkg.status === 'draft' && pkg.plan?.status === 'proposed' ? 'proposal' : pkg.status}
                     </span>
                   )}
                 </div>
@@ -288,9 +291,10 @@ export function PackageView({
                   </h1>
                   {(activePkg.status === 'partial' ||
                     activePkg.status === 'failed' ||
-                    activePkg.status === 'generating') && (
+                    activePkg.status === 'generating' ||
+                    (activePkg.status === 'draft' && activePkg.plan?.status === 'proposed')) && (
                     <span className="text-[11px] font-mono-tabular uppercase px-2 py-0.5 rounded-full bg-[var(--surface-muted)] border border-[var(--border)] text-[var(--tangerine)]">
-                      {activePkg.status}
+                      {activePkg.status === 'draft' ? 'proposal' : activePkg.status}
                     </span>
                   )}
                 </div>
@@ -338,6 +342,19 @@ export function PackageView({
 
             {/* Delivery Actions */}
             <div className="flex flex-wrap items-center gap-2 pt-1">
+              {activePkg.status === 'draft' &&
+                activePkg.plan?.status === 'proposed' &&
+                onGenerateDraftPlan && (
+                  <button
+                    type="button"
+                    disabled={pkgGenerating}
+                    onClick={() => onGenerateDraftPlan(activePkg.id)}
+                    className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-full bg-[var(--lime)] hover:bg-[var(--lime-hover)] text-[#181817] shadow-[var(--shadow)] disabled:opacity-50"
+                  >
+                    <span>{STRINGS.plan.proposalGenerateButton}</span>
+                  </button>
+                )}
+
               {failedOrPendingCount > 0 && (
                 <button
                   type="button"
@@ -352,11 +369,13 @@ export function PackageView({
 
               <button
                 type="button"
-                disabled={hasUnresolvedErrors}
+                disabled={hasUnresolvedErrors || activePkg.deliverables.length === 0}
                 title={
-                  hasUnresolvedErrors
-                    ? 'Resolve or override error-level honesty checks before downloading the full ZIP'
-                    : undefined
+                  activePkg.deliverables.length === 0
+                    ? 'Generate the campaign package before downloading the ZIP'
+                    : hasUnresolvedErrors
+                      ? 'Resolve or override error-level honesty checks before downloading the full ZIP'
+                      : undefined
                 }
                 onClick={() => {
                   const zip = buildCompletePackageZip(activePkg, businessProfile);
@@ -449,6 +468,12 @@ export function PackageView({
               <p className="text-xs text-[var(--danger)]">
                 Complete ZIP export is paused until error-level honesty items below are fixed,
                 regenerated, or explicitly approved with an override reason.
+              </p>
+            )}
+
+            {activePkg.status === 'draft' && activePkg.plan?.status === 'proposed' && (
+              <p className="text-xs text-[var(--text-muted)]">
+                {STRINGS.plan.proposalPackageNotice}
               </p>
             )}
           </div>

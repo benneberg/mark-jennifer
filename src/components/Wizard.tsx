@@ -209,12 +209,42 @@ export function Wizard({
 
   const buildIntake = (): CampaignIntake => {
     const parsedBudget = budgetSek.trim() === '' ? null : Number(budgetSek);
+    let nextSpecs = initialDraft?.specs?.length
+      ? initialDraft.specs
+          .filter(
+            (s) =>
+              s.kind !== 'image_prompts' &&
+              s.enabled &&
+              deliverables.includes(s.kind)
+          )
+          .map((s) => ({
+            ...s,
+            ...(s.formats ? { formats: [...s.formats] } : {}),
+          }))
+      : undefined;
+
+    if (nextSpecs) {
+      for (const kind of deliverables) {
+        if (!nextSpecs.some((s) => s.kind === kind)) {
+          nextSpecs.push({
+            id: `spec-${kind}-wizard`,
+            kind,
+            enabled: true,
+          });
+        }
+      }
+      if (nextSpecs.length === 0) {
+        nextSpecs = undefined;
+      }
+    }
+
     return {
       goal,
       audiences,
       language,
       channels,
       deliverables,
+      ...(nextSpecs ? { specs: nextSpecs } : {}),
       dateWindow: dateWindow.trim() || `${startDate} to ${endDate}`,
       startDate: startDate || undefined,
       endDate: endDate || undefined,

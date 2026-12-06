@@ -327,10 +327,17 @@ export function buildCompletePackageZip(
       name: 'campaign-handbook.md',
       content: buildPackageHandbookMarkdown(pkg, businessProfile),
     },
-    ...pkg.deliverables.map((d, idx) => ({
-      name: `content/${pad2(idx + 1)}-${d.kind}.md`,
-      content: `# ${d.title}\n\n${d.markdown || '_Pending generation._'}\n`,
-    })),
+    ...pkg.deliverables.map((d, idx) => {
+      const aud =
+        d.kind === 'email'
+          ? d.audience ?? (d.structured as { audience?: string } | null)?.audience
+          : undefined;
+      const suffix = aud ? `-${aud.replace(/_/g, '-')}` : '';
+      return {
+        name: `content/${pad2(idx + 1)}-${d.kind}${suffix}.md`,
+        content: `# ${d.title}\n\n${d.markdown || '_Pending generation._'}\n`,
+      };
+    }),
     {
       name: 'package.json',
       content: JSON.stringify({ businessProfile, campaignPackage: pkg }, null, 2),

@@ -19,11 +19,11 @@ Planned architecture when live web research is added:
 ## 2. Campaign Studio Guided Flow (Phases 0–7)
 
 - [x] **Phase 0 — Hygiene**: Remove remaining hardcoded single-tenant strings outside `src/data/*`, add `bookingUrl` and `timezone` to `BusinessProfile` (schema, seed, editor, prompts), split Vite vendor chunks (`react-vendor`, `lucide-react`) under 500 kB, align README product name with `APP_NAME`.
-- [ ] **Phase 1 — Campaign Plan Proposal**: Deterministic `buildDefaultWinterPlan()`, natural-language `planIntent` parser (SV/EN), inline editable `PlanCard` inside chat, multi-spec deliverables per kind (`audience`, `count`, `formats`).
+- [x] **Phase 1 — Campaign Plan Proposal**: Deterministic `buildDefaultWinterPlan()`, natural-language `planIntent` parser (SV/EN), inline editable `PlanCard` inside chat, multi-spec deliverables per kind (`audience`, `count`, `formats`).
 - [ ] **Phase 2 — Review & Comments**: Per-deliverable comment thread, `'changes_requested'` status transition, package-level review bar, approved-only vs full-draft ZIP export.
-- [ ] **Phase 3 — Images & Ad Creatives**: IndexedDB v3 `assets` store (`Blob`), EXIF-stripping Canvas re-encode import (`AssetLibrary`), `AD_FORMATS`, pure Canvas 2D `renderCreative`, mobile-friendly `CreativeEditor`, and `image_prompts` deliverable kind.
-- [ ] **Phase 4 — HTML & Plain-Text Emails**: Table-based inline-CSS 600 px HTML email, plain text, copy block, placeholder assets (`{{HERO_IMAGE_URL}}`), and consent/outreach safeguards.
-- [ ] **Phase 5 — WordPress Landing Page**: Scoped `.ht-landing` Custom HTML block + Gutenberg block markup variant, sandboxed `srcdoc` preview, accessibility/contrast checks.
+- [ ] **Phase 3 — Images & Ad Creatives**: IndexedDB v3 `assets` store (`Blob`), EXIF-stripping Canvas re-encode import (`AssetLibrary`), `AD_FORMATS`, pure Canvas 2D `renderCreative` (**one photo per ad creative + logo overlay support**), mobile-friendly `CreativeEditor`, and `image_prompts` deliverable kind.
+- [ ] **Phase 4 — HTML & Plain-Text Emails**: (**Plain-text emails for Phase 4; HTML table layout deferred if needed later**), copy block, and consent/outreach safeguards.
+- [ ] **Phase 5 — WordPress Landing Page**: Scoped `.ht-landing` **Gutenberg blocks markup** (and optional Custom HTML block), sandboxed `srcdoc` preview, accessibility/contrast checks.
 - [ ] **Phase 6 — Binary ZIP Export, Follow-ups & Lineage**: Binary `Uint8Array` CRC32 ZIP builder, structured folder layout + `manifest.json`, chat edit-target resolver with before/after confirmation, campaign lineage (`parentPackageId`, `revisionOf`).
 - [ ] **Phase 7 — Quality & Release**: Extended `scripts/eval.ts` golden scenario, committed `docs/EVAL_SCORECARD.md` (free Groq + OpenRouter benchmarks), Playwright smoke tests at 375 px, optional installable PWA shell, updated docs, accessibility pass.
 

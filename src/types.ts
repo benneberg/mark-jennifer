@@ -92,6 +92,8 @@ export interface ChatMessage {
   chatId: string;
   role: MessageRole;
   expertName?: string;
+  kind?: 'text' | 'plan';
+  planId?: string;
   content: string;
   timestamp: string;
   status?: MessageStatus;
@@ -244,12 +246,51 @@ export interface HonestyLintIssue {
   snippet?: string;
 }
 
+export type AdFormatId =
+  | 'tiktok_9x16'
+  | 'ig_feed_4x5'
+  | 'ig_square_1x1'
+  | 'ig_story_9x16'
+  | 'fb_feed_4x5'
+  | 'fb_link_1_91x1';
+
+export type EmailAudience =
+  | 'past_guests'
+  | 'warm_inquiries'
+  | 'b2b_partners'
+  | 'opted_in_list';
+
+export interface DeliverableSpec {
+  id: string;
+  kind: CampaignDeliverableKind | 'image_prompts';
+  enabled: boolean;
+  count?: number;
+  audience?: EmailAudience;
+  formats?: AdFormatId[];
+  note?: string;
+}
+
+export interface CampaignPlan {
+  id: string;
+  title: string;
+  summary: string;
+  specs: DeliverableSpec[];
+  publishWindow: {
+    startDate: string;
+    endDate: string;
+    timezone: string;
+  };
+  status: 'proposed' | 'confirmed' | 'generating' | 'done';
+  createdAt: string;
+}
+
 export interface CampaignIntake {
   goal: string;
   audiences: string[];
   language: LanguagePref;
   channels: string[];
   deliverables: CampaignDeliverableKind[];
+  specs?: DeliverableSpec[];
   dateWindow: string;
   startDate?: string;
   endDate?: string;
@@ -315,8 +356,10 @@ export interface CampaignDeliverableRevision {
 
 export interface CampaignDeliverable {
   id: string;
+  specId?: string;
   kind: CampaignDeliverableKind;
   title: string;
+  audience?: EmailAudience;
   markdown: string;
   structured: unknown;
   lintIssues: HonestyLintIssue[];
@@ -348,6 +391,7 @@ export interface CampaignPackage {
   name: string;
   status: PackageStatus;
   intake: CampaignIntake;
+  plan?: CampaignPlan;
   strategy: CampaignStrategy;
   checklist: CampaignChecklistTask[];
   deliverables: CampaignDeliverable[];

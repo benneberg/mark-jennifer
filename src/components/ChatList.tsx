@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bookmark, Check, Copy, Layers } from 'lucide-react';
+import { type PlanEditCommand } from '../campaign/plan';
 import { CHAT_DISPLAY_CAP } from '../constants';
 import { detectCampaignIntent } from '../orchestration/router';
 import { humanizeAIError, AIError } from '../providers/errors';
 import type {
   BusinessProfile,
   CampaignIntake,
+  CampaignPackage,
+  CampaignPlan,
   ChatMessage,
   LibraryItemType,
 } from '../types';
 import { formatTime } from '../utils/dates';
 import { SafeMarkdown } from '../utils/markdown';
 import { EyeEmblem } from './EyeEmblem';
+import { PlanCard } from './PlanCard';
 
 const STARTER_SUGGESTIONS = [
   'Draft three Instagram captions for a winter sauna campaign.',
@@ -21,6 +25,8 @@ const STARTER_SUGGESTIONS = [
 
 interface ChatListProps {
   messages: ChatMessage[];
+  packages?: CampaignPackage[];
+  pkgGenerating?: boolean;
   loading: boolean;
   isConfigured: boolean;
   streamingState: {
@@ -36,6 +42,10 @@ interface ChatListProps {
   onOpenSettings: () => void;
   onEnableDemoMode: () => void;
   onOpenCampaignBuilder?: (prefill: Partial<CampaignIntake>) => void;
+  onEditPlan?: (pkgId: string, command: PlanEditCommand) => void;
+  onConfirmPlan?: (pkgId: string) => void;
+  onOpenPackage?: (pkgId: string) => void;
+  onOpenPlanAdvanced?: (plan: CampaignPlan) => void;
   onSaveToLibrary: (
     msg: ChatMessage,
     payload: { title: string; type: LibraryItemType; tags: string[] }
@@ -51,6 +61,8 @@ interface ChatListProps {
 
 export function ChatList({
   messages,
+  packages,
+  pkgGenerating = false,
   loading,
   isConfigured,
   streamingState,
@@ -60,6 +72,10 @@ export function ChatList({
   onOpenSettings,
   onEnableDemoMode,
   onOpenCampaignBuilder,
+  onEditPlan,
+  onConfirmPlan,
+  onOpenPackage,
+  onOpenPlanAdvanced,
   onSaveToLibrary,
   onErrorAction,
   onContinue,
@@ -273,6 +289,30 @@ export function ChatList({
             );
           }
 
+          if (msg.kind === 'plan' && msg.planId) {
+            const linkedPkg = packages?.find((p) => p.id === msg.planId);
+            const linkedPlan = linkedPkg?.plan;
+            if (linkedPlan) {
+              return (
+                <article key={msg.id} className="flex flex-col items-start gap-1.5">
+                  <PlanCard
+                    plan={linkedPlan}
+                    isGenerating={pkgGenerating}
+                    onEditPlan={(cmd) => onEditPlan?.(linkedPlan.id, cmd)}
+                    onConfirm={() => onConfirmPlan?.(linkedPlan.id)}
+                    onOpenPackage={onOpenPackage ? () => onOpenPackage(linkedPlan.id) : undefined}
+                    onAdvancedOptions={() => onOpenPlanAdvanced?.(linkedPlan)}
+                  />
+                  <div className="px-2 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[var(--text-faint)]">
+                    <span className="text-[var(--text-muted)]">Jennifer</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono-tabular">{formatTime(msg.timestamp)}</span>
+                  </div>
+                </article>
+              );
+            }
+          }
+
           return (
             <article key={msg.id} className="flex flex-col items-start gap-1.5">
               <div className="max-w-[92%] sm:max-w-[84%] px-[18px] py-[14px] rounded-[24px] rounded-bl-[6px] glass-surface border border-[var(--border)] shadow-[var(--shadow)] space-y-2.5">
@@ -337,6 +377,13 @@ export function ChatList({
 
                   {(() => {
                     if (!onOpenCampaignBuilder || msg.status === 'stopped') return null;
+                    const hasActiveProposedPlan = messages.some(
+                      (m) =>
+                        m.kind === 'plan' &&
+                        m.planId &&
+                        packages?.some((p) => p.id === m.planId && p.plan?.status === 'proposed')
+                    );
+                    if (hasActiveProposedPlan) return null;
                     const precedingUser = [...visibleMessages.slice(0, msgIdx)]
                       .reverse()
                       .find((m) => m.role === 'user');

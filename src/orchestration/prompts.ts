@@ -3,6 +3,7 @@ import type {
   AppSettings,
   BusinessProfile,
   CampaignPackage,
+  CampaignPlan,
   Expert,
   Guardrails,
   LanguagePref,
@@ -78,6 +79,35 @@ export function buildActivePackageBlock(pkg?: CampaignPackage | null): string {
   <strategy_positioning>${escapeFactXml(pkg.strategy.positioning.slice(0, 400))}</strategy_positioning>
 ${spineLines ? `${spineLines}\n` : ''}${deliverableLines}
 </active_campaign_package>`;
+}
+
+export function buildActivePlanBlock(plan?: CampaignPlan | null): string {
+  if (!plan) return '';
+  const specLines = plan.specs
+    .map((s) => {
+      const attrs = [
+        `id="${escapeAttrXml(s.id)}"`,
+        `kind="${escapeAttrXml(s.kind)}"`,
+        `enabled="${String(s.enabled)}"`,
+        s.count !== undefined ? `count="${s.count}"` : '',
+        s.audience ? `audience="${escapeAttrXml(s.audience)}"` : '',
+        s.formats?.length ? `formats="${escapeAttrXml(s.formats.join(','))}"` : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return `  <spec ${attrs}>${s.note ? escapeFactXml(s.note) : ''}</spec>`;
+    })
+    .join('\n');
+
+  return `<active_campaign_plan status="${escapeAttrXml(plan.status)}">
+  <title>${escapeFactXml(plan.title)}</title>
+  <summary>${escapeFactXml(plan.summary)}</summary>
+  <window>${escapeFactXml(plan.publishWindow.startDate)} to ${escapeFactXml(
+    plan.publishWindow.endDate
+  )} (${escapeFactXml(plan.publishWindow.timezone)})</window>
+${specLines}
+  <note>This proposed plan is editable on screen by the owner. You may answer questions about it or suggest an edit, but NEVER claim you directly mutated the plan state.</note>
+</active_campaign_plan>`;
 }
 
 function getLanguageInstruction(
@@ -203,6 +233,7 @@ export function buildJenniferPrompt(ctx: {
   settings: AppSettings;
   businessProfile?: BusinessProfile;
   activePackage?: CampaignPackage | null;
+  activePlan?: CampaignPlan | null;
   sessionFacts?: SessionFacts;
   referencePhoto?: string;
   allowClarifying?: boolean;
@@ -212,6 +243,7 @@ export function buildJenniferPrompt(ctx: {
   const guardrailsBlock = buildGuardrailsBlock(ctx.guardrails, bp);
   const businessBlock = buildBusinessProfileBlock(bp);
   const packageBlock = buildActivePackageBlock(ctx.activePackage);
+  const planBlock = buildActivePlanBlock(ctx.activePlan);
   const factsBlock = buildSessionFactsBlock(ctx.sessionFacts, ctx.referencePhoto);
   const seasonalBlock = buildSeasonalContextBlock(ctx.settings.machinePrompt);
   const registry = buildExpertsRegistry(ctx.experts);
@@ -242,7 +274,7 @@ ${guardrailsBlock}
 
 ${businessBlock}
 
-${packageBlock ? `${packageBlock}\n\n` : ''}${factsBlock ? `${factsBlock}\n\n` : ''}${seasonalBlock ? `${seasonalBlock}\n\n` : ''}<experts>
+${packageBlock ? `${packageBlock}\n\n` : ''}${planBlock ? `${planBlock}\n\n` : ''}${factsBlock ? `${factsBlock}\n\n` : ''}${seasonalBlock ? `${seasonalBlock}\n\n` : ''}<experts>
 ${registry}
 </experts>
 
@@ -329,6 +361,7 @@ export function buildSynthesisPrompt(ctx: {
   settings: AppSettings;
   businessProfile?: BusinessProfile;
   activePackage?: CampaignPackage | null;
+  activePlan?: CampaignPlan | null;
   sessionFacts?: SessionFacts;
   referencePhoto?: string;
   detectedLanguage?: 'sv' | 'en' | 'unknown';
@@ -337,6 +370,7 @@ export function buildSynthesisPrompt(ctx: {
   const guardrailsBlock = buildGuardrailsBlock(ctx.guardrails, bp);
   const businessBlock = buildBusinessProfileBlock(bp);
   const packageBlock = buildActivePackageBlock(ctx.activePackage);
+  const planBlock = buildActivePlanBlock(ctx.activePlan);
   const factsBlock = buildSessionFactsBlock(ctx.sessionFacts, ctx.referencePhoto);
   const seasonalBlock = buildSeasonalContextBlock(ctx.settings.machinePrompt);
   const langInstr = getLanguageInstruction(
@@ -354,7 +388,7 @@ ${guardrailsBlock}
 
 ${businessBlock}
 
-${packageBlock ? `${packageBlock}\n\n` : ''}${factsBlock ? `${factsBlock}\n\n` : ''}${seasonalBlock ? `${seasonalBlock}\n\n` : ''}<synthesis_rules>
+${packageBlock ? `${packageBlock}\n\n` : ''}${planBlock ? `${planBlock}\n\n` : ''}${factsBlock ? `${factsBlock}\n\n` : ''}${seasonalBlock ? `${seasonalBlock}\n\n` : ''}<synthesis_rules>
 - Never mention internal expert names ("Copywriter", "Strategist", etc.). Speak in first person ("I drafted…").
 - Bilingual preservation (CRITICAL): If any expert output contains SV:/EN: pairs (or Swedish and English variants side-by-side), preserve BOTH languages regardless of the 'auto' language setting. Frame your surrounding notes in the owner's language, keeping every SV/EN pair intact.
 - Respect personal boundaries: treat capacity limits as operational workload constraints; never put private personal details in public copy.
@@ -374,6 +408,7 @@ export function buildDirectTeamPrompt(ctx: {
   settings: AppSettings;
   businessProfile?: BusinessProfile;
   activePackage?: CampaignPackage | null;
+  activePlan?: CampaignPlan | null;
   sessionFacts?: SessionFacts;
   referencePhoto?: string;
   allowClarifying?: boolean;
@@ -383,6 +418,7 @@ export function buildDirectTeamPrompt(ctx: {
   const guardrailsBlock = buildGuardrailsBlock(ctx.guardrails, bp);
   const businessBlock = buildBusinessProfileBlock(bp);
   const packageBlock = buildActivePackageBlock(ctx.activePackage);
+  const planBlock = buildActivePlanBlock(ctx.activePlan);
   const factsBlock = buildSessionFactsBlock(ctx.sessionFacts, ctx.referencePhoto);
   const seasonalBlock = buildSeasonalContextBlock(ctx.settings.machinePrompt);
   const enabledExperts = ctx.experts.filter((e) => e.enabled);
@@ -419,7 +455,7 @@ ${guardrailsBlock}
 
 ${businessBlock}
 
-${packageBlock ? `${packageBlock}\n\n` : ''}${factsBlock ? `${factsBlock}\n\n` : ''}${seasonalBlock ? `${seasonalBlock}\n\n` : ''}<studio_capabilities>
+${packageBlock ? `${packageBlock}\n\n` : ''}${planBlock ? `${planBlock}\n\n` : ''}${factsBlock ? `${factsBlock}\n\n` : ''}${seasonalBlock ? `${seasonalBlock}\n\n` : ''}<studio_capabilities>
 Apply the appropriate disciplines for the owner's request:
 ${capabilitiesBlock}
 </studio_capabilities>

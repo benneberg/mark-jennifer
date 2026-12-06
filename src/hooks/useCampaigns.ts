@@ -6,6 +6,12 @@ import {
   retryFailedDeliverables,
 } from '../campaign/engine';
 import { lintCampaignOutput } from '../campaign/honestyLint';
+import {
+  applyPlanEdit,
+  buildDraftPackageFromPlan,
+  planToIntake,
+  type PlanEditCommand,
+} from '../campaign/plan';
 import { formatStrategyMarkdown } from '../campaign/schemas';
 import { idbGet } from '../storage/db';
 import { deletePackage, savePackage } from '../storage/entities';
@@ -16,6 +22,7 @@ import type {
   CampaignDeliverableRevision,
   CampaignIntake,
   CampaignPackage,
+  CampaignPlan,
   CampaignRunStepLog,
   DebugEntry,
   Guardrails,
@@ -239,6 +246,199 @@ export function useCampaigns({
     ]
   );
 
+  const proposePlanPackage = useCallback(
+    async (
+      plan: CampaignPlan,
+      sourceChatId?: string,
+      intakeOverrides?: Partial<CampaignIntake>
+    ): Promise<CampaignPackage> => {
+      const draftPkg = buildDraftPackageFromPlan(
+        plan,
+        businessProfile,
+        sourceChatId,
+        settings.language,
+        intakeOverrides
+      );
+      await upsertPackage(draftPkg);
+      return draftPkg;
+    },
+    [businessProfile, settings.language, upsertPackage]
+  );
+
+  const editProposedPlan = useCallback(
+    async (pkgId: string, commandOrCommands: PlanEditCommand | PlanEditCommand[]) => {
+      const commands = Array.isArray(commandOrCommands)
+        ? commandOrCommands
+        : [commandOrCommands];
+      if (commands.length === 0) return;
+
+      await updatePackage(pkgId, (freshPkg) => {
+        if (!freshPkg.plan || freshPkg.plan.status !== 'proposed') return freshPkg;
+        let nextPlan = freshPkg.plan;
+        for (const cmd of commands) {
+          nextPlan = applyPlanEdit(nextPlan, cmd);
+        }
+        const nextIntake = planToIntake(nextPlan, businessProfile, settings.language, {
+          goal: freshPkg.intake.goal,
+          openNights: freshPkg.intake.openNights,
+          openNightsOrCapacity: freshPkg.intake.openNightsOrCapacity,
+          coreOffer: freshPkg.intake.coreOffer,
+          priceAnchor: freshPkg.intake.priceAnchor,
+          budgetSek: freshPkg.intake.budgetSek,
+          budgetCeiling: freshPkg.intake.budgetCeiling,
+          hoursPerWeek: freshPkg.intake.hoursPerWeek,
+          maxPostsPerWeek: freshPkg.intake.maxPostsPerWeek,
+          referencePhoto: freshPkg.intake.referencePhoto,
+          notes: freshPkg.intake.notes,
+        });
+        return {
+          ...freshPkg,
+          plan: nextPlan,
+          intake: nextIntake,
+          updatedAt: nowIso(),
+        };
+      });
+    },
+    [businessProfile, settings.language, updatePackage]
+  );
+
+  const confirmAndGeneratePlan = useCallback(
+    async (pkgId: string, sourceChatId?: string) => {
+      if (!isConfigured) {
+        pushToast('Add an API key or enable Demo Mode in Settings first.', 'info');
+        onRequireSetup();
+        return;
+      }
+      if (pkgGenerating) return;
+
+      const target =
+        packagesRef.current.find((p) => p.id === pkgId) ??
+        (await idbGet<CampaignPackage>('packages', pkgId));
+      if (!target?.plan) return;
+      if (!target.plan.specs.some((s) => s.enabled)) {
+        pushToast('Enable at least one deliverable before generating.', 'info');
+        return;
+      }
+
+      const confirmedPlan: CampaignPlan = {
+        ...target.plan,
+        status: 'generating',
+      };
+      const intake = planToIntake(confirmedPlan, businessProfile, settings.language, {
+        goal: target.intake.goal,
+        openNights: target.intake.openNights,
+        openNightsOrCapacity: target.intake.openNightsOrCapacity,
+        coreOffer: target.intake.coreOffer,
+        priceAnchor: target.intake.priceAnchor,
+        budgetSek: target.intake.budgetSek,
+        budgetCeiling: target.intake.budgetCeiling,
+        hoursPerWeek: target.intake.hoursPerWeek,
+        maxPostsPerWeek: target.intake.maxPostsPerWeek,
+        referencePhoto: target.intake.referencePhoto,
+        notes: target.intake.notes,
+      });
+
+      await updatePackage(pkgId, (fresh) => ({
+        ...fresh,
+        plan: confirmedPlan,
+        status: 'generating',
+        updatedAt: nowIso(),
+      }));
+      setActivePackageId(pkgId);
+
+      const controller = new AbortController();
+      abortMapRef.current.set('__build__', controller);
+      setPkgGenerating(true);
+      setPkgProgressLabel('Starting Campaign Package Engine…');
+
+      try {
+        const pkg = await generateCampaignPackage({
+          intake,
+          settings,
+          guardrails,
+          businessProfile,
+          sourceChatId: sourceChatId ?? target.sourceChatId,
+          existingPackageId: pkgId,
+          plan: confirmedPlan,
+          signal: controller.signal,
+          onProgress: (label, cur, total) => {
+            setPkgProgressLabel(`Step ${cur}/${total}: ${label}`);
+          },
+          onUpdate: async (snapshot) => {
+            await upsertPackage(snapshot);
+            setActivePackageId(snapshot.id);
+          },
+        });
+
+        await upsertPackage(pkg);
+        setActivePackageId(pkg.id);
+        onPackageReadyToView?.(pkg);
+
+        addDebugEntry({
+          type: pkg.status === 'ready' ? 'turn' : 'error',
+          summary: `Campaign package (${pkg.status}): ${pkg.name}`,
+          callCount: pkg.runLog?.reduce((sum, r) => sum + r.attempts, 0),
+          durationMs: pkg.runLog?.reduce((sum, r) => sum + r.durationMs, 0),
+          details: { runLog: pkg.runLog },
+        });
+
+        if (pkg.status === 'ready') {
+          pushToast('Campaign Package built & verified.', 'success');
+        } else if (pkg.status === 'partial') {
+          pushToast(
+            'Built partial package — completed deliverables saved; retry failed steps inside Campaigns.',
+            'info'
+          );
+        } else {
+          pushToast(
+            'Strategy saved, but deliverable steps failed. Use Retry failed to resume.',
+            'danger'
+          );
+        }
+      } catch (err) {
+        await updatePackage(pkgId, (fresh) => {
+          if (fresh.deliverables.length === 0 && fresh.plan) {
+            return {
+              ...fresh,
+              status: 'draft',
+              plan: { ...fresh.plan, status: 'proposed' },
+              updatedAt: nowIso(),
+            };
+          }
+          return fresh;
+        });
+
+        const aborted =
+          controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError');
+        if (aborted) {
+          pushToast('Campaign package build stopped.', 'info');
+        } else {
+          pushToast(
+            err instanceof Error ? err.message : 'Failed to build campaign package.',
+            'danger'
+          );
+        }
+      } finally {
+        abortMapRef.current.delete('__build__');
+        setPkgGenerating(false);
+        setPkgProgressLabel(null);
+      }
+    },
+    [
+      addDebugEntry,
+      businessProfile,
+      guardrails,
+      isConfigured,
+      onPackageReadyToView,
+      onRequireSetup,
+      pkgGenerating,
+      pushToast,
+      settings,
+      updatePackage,
+      upsertPackage,
+    ]
+  );
+
   const retryFailed = useCallback(
     async (pkgId: string) => {
       if (!isConfigured) {
@@ -340,8 +540,15 @@ export function useCampaigns({
             : 'Refresh and sharpen this deliverable while keeping all brand and honesty rules.',
         ].join('\n\n');
 
+        const matchingSpec = latestSnapshot.intake.specs?.find(
+          (s) =>
+            (deliverable.specId && s.id === deliverable.specId) ||
+            (s.kind === deliverable.kind && s.audience === deliverable.audience)
+        );
+
         const regenerated = await generateSingleDeliverableModule({
           kind: deliverable.kind,
+          spec: matchingSpec,
           intake: latestSnapshot.intake,
           settings,
           guardrails,
@@ -373,6 +580,9 @@ export function useCampaigns({
               ? {
                   ...regenerated,
                   id: deliverable.id,
+                  specId: deliverable.specId,
+                  audience: deliverable.audience,
+                  title: deliverable.title,
                   status: 'draft' as const,
                   overrideReason: undefined,
                   history: nextHistory,
@@ -562,6 +772,9 @@ export function useCampaigns({
     pkgProgressLabel,
     regeneratingDeliverableId,
     generatePackage,
+    proposePlanPackage,
+    editProposedPlan,
+    confirmAndGeneratePlan,
     retryFailed,
     regenerateDeliverable,
     undoDeliverableRevision,

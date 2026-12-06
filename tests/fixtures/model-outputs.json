@@ -1,6 +1,6 @@
 {
   "thinkWithValidSocial": "<think>\nLet me craft an atmospheric winter social post without structures.\n</think>\n{\"schema_type\":\"social\",\"posts\":[{\"platform\":\"Instagram\",\"format\":\"Reel\",\"hook\":\"Steam rising into the cold dusk\",\"bodySv\":\"Varm bastu mot klar vinterkyla vid sjön.\",\"bodyEn\":\"Wood-fired sauna warmth meeting crisp lakeside air.\",\"ctaSv\":\"Boka din vistelse\",\"ctaEn\":\"Book your stay\",\"hashtags\":[\"#varmland\",\"#wintersauna\"],\"visualDirection\":\"Close-up of white steam drifting over dark unfrozen water in blue hour.\"}]}",
-  "fencedValidEmail": "```json\n{\n  \"schema_type\": \"email\",\n  \"subjectSv\": \"Lugna vinterkvällar vid sjön\",\n  \"subjectEn\": \"Quiet winter nights by the lake\",\n  \"previewText\": \"Några lediga nätter kvar i vinter\",\n  \"bodySv\": \"Hej! Vi har några stilla helger och vardagar lediga för bastu och kallbad i vinter.\",\n  \"bodyEn\": \"Hello! We have a few quiet weekend and midweek nights open for sauna and cold plunge this winter.\",\n  \"ctaSv\": \"Se lediga datum\",\n  \"ctaEn\": \"View open dates\",\n  \"sendNotes\": \"Send Tuesday 09:00 CET to past guests\"\n}\n```",
+  "fencedValidEmail": "```json\n{\n  \"schema_type\": \"email\",\n  \"audience\": \"past_guests\",\n  \"subjectSv\": \"Lugna vinterkvällar vid sjön\",\n  \"subjectEn\": \"Quiet winter nights by the lake\",\n  \"previewText\": \"Några lediga nätter kvar i vinter\",\n  \"bodySv\": \"Hej! Vi har några stilla helger och vardagar lediga för bastu och kallbad i vinter.\",\n  \"bodyEn\": \"Hello! We have a few quiet weekend and midweek nights open for sauna and cold plunge this winter.\",\n  \"ctaSv\": \"Se lediga datum\",\n  \"ctaEn\": \"View open dates\",\n  \"sendNotes\": \"Send Tuesday 09:00 CET to past guests\"\n}\n```",
   "truncatedSocial": "{\"schema_type\":\"social\",\"posts\":[{\"platform\":\"Instagram\",\"format\":\"Carousel\",\"hook\":\"Winter silence\"",
   "identicalSvEnSocial": {
     "schema_type": "social",
@@ -20,6 +20,7 @@
   },
   "oversizedEmailSubject": {
     "schema_type": "email",
+    "audience": "past_guests",
     "subjectSv": "Upptäck våra fantastiska och lugna vinterkvällar med vedeldad bastu vid den frusna sjön i Värmland",
     "subjectEn": "Discover our quiet winter evenings with wood-fired sauna by the lake in Värmland right now",
     "previewText": "Open winter dates",
@@ -123,6 +124,7 @@
   },
   "inventedPriceEmail": {
     "schema_type": "email",
+    "audience": "past_guests",
     "subjectSv": "Vintererbjudande",
     "subjectEn": "Winter offer",
     "previewText": "Special rate",

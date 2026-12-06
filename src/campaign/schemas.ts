@@ -1,9 +1,12 @@
 import { detectMessageLanguage } from '../orchestration/context';
 import type {
+  AdFormatId,
   CampaignCalendarItem,
   CampaignDeliverableKind,
   CampaignIntake,
   CampaignStrategy,
+  DeliverableSpec,
+  EmailAudience,
   LanguagePref,
 } from '../types';
 import { getLocalIsoDate, isoWeekKey } from '../utils/dates';
@@ -22,6 +25,7 @@ export interface SocialPostItem {
 }
 
 export interface EmailDeliverableData {
+  audience: EmailAudience;
   subjectSv: string;
   subjectEn: string;
   previewText: string;
@@ -40,6 +44,7 @@ export interface AdVariantItem {
   primaryTextEn: string;
   cta: string;
   visualDirection: string;
+  formatNotes?: Partial<Record<AdFormatId, string>>;
 }
 
 export interface VideoShotItem {
@@ -167,8 +172,22 @@ export const SOCIAL_JSON_SCHEMA: JsonSchemaNode = {
 
 export const EMAIL_JSON_SCHEMA: JsonSchemaNode = {
   type: 'object',
-  required: ['subjectSv', 'subjectEn', 'previewText', 'bodySv', 'bodyEn', 'ctaSv', 'ctaEn', 'sendNotes'],
+  required: [
+    'audience',
+    'subjectSv',
+    'subjectEn',
+    'previewText',
+    'bodySv',
+    'bodyEn',
+    'ctaSv',
+    'ctaEn',
+    'sendNotes',
+  ],
   properties: {
+    audience: {
+      type: 'string',
+      enum: ['past_guests', 'warm_inquiries', 'b2b_partners', 'opted_in_list'],
+    },
     subjectSv: { type: 'string', minLength: 4, maxLength: 60 },
     subjectEn: { type: 'string', minLength: 4, maxLength: 60 },
     previewText: { type: 'string', minLength: 2, maxLength: 240 },
@@ -198,6 +217,18 @@ export const AD_JSON_SCHEMA: JsonSchemaNode = {
           primaryTextEn: { type: 'string', minLength: 5, maxLength: 1500 },
           cta: { type: 'string', minLength: 2, maxLength: 100 },
           visualDirection: { type: 'string', minLength: 5, maxLength: 500 },
+          formatNotes: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              tiktok_9x16: { type: 'string', maxLength: 300 },
+              ig_feed_4x5: { type: 'string', maxLength: 300 },
+              ig_square_1x1: { type: 'string', maxLength: 300 },
+              ig_story_9x16: { type: 'string', maxLength: 300 },
+              fb_feed_4x5: { type: 'string', maxLength: 300 },
+              fb_link_1_91x1: { type: 'string', maxLength: 300 },
+            },
+          },
         },
       },
     },
@@ -302,14 +333,32 @@ export const RESEARCH_JSON_SCHEMA: JsonSchemaNode = {
   },
 };
 
-export function getDeliverableSchema(kind: CampaignDeliverableKind): JsonSchemaNode {
+export function getDeliverableSchema(
+  kind: CampaignDeliverableKind,
+  spec?: DeliverableSpec
+): JsonSchemaNode {
   switch (kind) {
     case 'social':
       return SOCIAL_JSON_SCHEMA;
     case 'email':
       return EMAIL_JSON_SCHEMA;
-    case 'ad':
+    case 'ad': {
+      if (spec?.count !== undefined && Number.isFinite(spec.count)) {
+        const count = Math.max(1, Math.min(6, Math.round(spec.count)));
+        return {
+          ...AD_JSON_SCHEMA,
+          properties: {
+            ...AD_JSON_SCHEMA.properties,
+            variants: {
+              ...(AD_JSON_SCHEMA.properties?.variants ?? {}),
+              minItems: count,
+              maxItems: count,
+            },
+          },
+        };
+      }
       return AD_JSON_SCHEMA;
+    }
     case 'calendar':
       return CALENDAR_JSON_SCHEMA;
     case 'video':
@@ -631,30 +680,38 @@ export function formatDeliverableMarkdown(kind: CampaignDeliverableKind, data: u
   }
 
   if (kind === 'email') {
-    const e = data as EmailDeliverableData;
+    const e = data as Partial<EmailDeliverableData>;
     return [
-      '### Email Campaign',
-      `**Subject (SV):** ${e.subjectSv}`,
-      `**Subject (EN):** ${e.subjectEn}`,
-      `**Preview:** ${e.previewText}`,
+      `### Email Campaign${e.audience ? ` (${e.audience})` : ''}`,
+      e.audience ? `**Audience:** ${e.audience}` : '',
+      `**Subject (SV):** ${e.subjectSv ?? ''}`,
+      `**Subject (EN):** ${e.subjectEn ?? ''}`,
+      `**Preview:** ${e.previewText ?? ''}`,
       '',
-      `**SV:**\n${e.bodySv}`,
+      `**SV:**\n${e.bodySv ?? ''}`,
       '',
-      `**EN:**\n${e.bodyEn}`,
+      `**EN:**\n${e.bodyEn ?? ''}`,
       '',
-      `**CTA:** SV: ${e.ctaSv} | EN: ${e.ctaEn}`,
+      `**CTA:** SV: ${e.ctaSv ?? ''} | EN: ${e.ctaEn ?? ''}`,
       '',
-      `**Send notes:** ${e.sendNotes}`,
-    ].join('\n');
+      `**Send notes:** ${e.sendNotes ?? ''}`,
+    ]
+      .filter((line) => line !== undefined)
+      .join('\n');
   }
 
   if (kind === 'ad') {
     const variants = (data as { variants?: AdVariantItem[] }).variants ?? [];
     return variants
-      .map(
-        (v, idx) =>
-          `### Ad Variant ${idx + 1} — ${v.angle}\n**Headline (SV):** ${v.headlineSv}\n**Headline (EN):** ${v.headlineEn}\n\n**SV:** ${v.primaryTextSv}\n\n**EN:** ${v.primaryTextEn}\n\n**CTA:** ${v.cta}\n\n**Visual direction:** ${v.visualDirection}`
-      )
+      .map((v, idx) => {
+        const formatNotesBlock =
+          v.formatNotes && Object.keys(v.formatNotes).length > 0
+            ? `\n\n**Format notes:**\n${Object.entries(v.formatNotes)
+                .map(([fmt, note]) => `- \`${fmt}\`: ${note}`)
+                .join('\n')}`
+            : '';
+        return `### Ad Variant ${idx + 1} — ${v.angle}\n**Headline (SV):** ${v.headlineSv}\n**Headline (EN):** ${v.headlineEn}\n\n**SV:** ${v.primaryTextSv}\n\n**EN:** ${v.primaryTextEn}\n\n**CTA:** ${v.cta}\n\n**Visual direction:** ${v.visualDirection}${formatNotesBlock}`;
+      })
       .join('\n\n---\n\n');
   }
 

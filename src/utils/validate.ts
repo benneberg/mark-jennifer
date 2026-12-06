@@ -17,6 +17,7 @@ export interface JsonSchemaNode {
   properties?: Record<string, JsonSchemaNode>;
   additionalProperties?: boolean;
   items?: JsonSchemaNode;
+  minItems?: number;
   maxItems?: number;
   uniqueItems?: boolean;
   minLength?: number;
@@ -41,6 +42,7 @@ const IMPLEMENTED_KEYWORDS = new Set([
   'properties',
   'additionalProperties',
   'items',
+  'minItems',
   'maxItems',
   'uniqueItems',
   'minLength',
@@ -189,6 +191,9 @@ export function validateSchema(
   }
 
   if (Array.isArray(value)) {
+    if (schema.minItems !== undefined && value.length < schema.minItems) {
+      errors.push({ path, message: `must contain at least ${schema.minItems} items` });
+    }
     if (schema.maxItems !== undefined && value.length > schema.maxItems) {
       errors.push({ path, message: `must contain at most ${schema.maxItems} items` });
     }
@@ -398,6 +403,8 @@ export const MESSAGE_SCHEMA: JsonSchemaNode = {
     chatId: { type: 'string', format: 'uuid' },
     role: { type: 'string', enum: ['user', 'jennifer', 'expert', 'system'] },
     expertName: { type: 'string', maxLength: 60 },
+    kind: { type: 'string', enum: ['text', 'plan'] },
+    planId: { type: 'string', format: 'uuid' },
     content: { type: 'string', minLength: 1, maxLength: 60000 },
     timestamp: { type: 'string', format: 'date-time' },
     status: { type: 'string', enum: ['complete', 'streaming', 'stopped', 'error'] },
@@ -491,6 +498,7 @@ export const CAMPAIGN_PACKAGE_SCHEMA: JsonSchemaNode = {
       enum: ['generating', 'ready', 'partial', 'failed', 'draft', 'delivered'],
     },
     intake: { type: 'object' },
+    plan: { type: 'object' },
     strategy: { type: 'object' },
     checklist: { type: 'array', maxItems: 60 },
     deliverables: { type: 'array', maxItems: 20 },

@@ -583,6 +583,7 @@ test('generateCampaignPackage preserves completed steps on failure and retryFail
       emailCallCount++;
       jsonContent = JSON.stringify({
         schema_type: 'email',
+        audience: 'past_guests',
         subjectSv: 'Lugna vinterhelger vid sjön',
         subjectEn: 'Quiet winter weekends by the lake',
         previewText: 'Lediga datum i vinter',

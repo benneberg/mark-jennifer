@@ -11,6 +11,7 @@ import type {
   AppSettings,
   BusinessProfile,
   CampaignPackage,
+  CampaignPlan,
   ChatCompletionMessage,
   ChatMessage,
   Expert,
@@ -251,6 +252,7 @@ export async function runJenniferTurn(params: {
   experts: Expert[];
   businessProfile?: BusinessProfile;
   activePackage?: CampaignPackage | null;
+  activePlan?: CampaignPlan | null;
   signal: AbortSignal;
   callbacks: TurnCallbacks;
 }): Promise<TurnResult> {
@@ -265,6 +267,7 @@ export async function runJenniferTurn(params: {
     experts,
     businessProfile,
     activePackage,
+    activePlan,
     signal,
     callbacks,
   } = params;
@@ -318,6 +321,7 @@ export async function runJenniferTurn(params: {
           settings,
           businessProfile: resolvedProfile,
           activePackage,
+          activePlan,
           sessionFacts: prePlanFacts,
           referencePhoto,
           allowClarifying,
@@ -378,6 +382,7 @@ export async function runJenniferTurn(params: {
         settings,
         businessProfile: resolvedProfile,
         activePackage,
+        activePlan,
         sessionFacts: prePlanFacts,
         referencePhoto,
         allowClarifying,
@@ -600,6 +605,7 @@ export async function runJenniferTurn(params: {
         settings,
         businessProfile: resolvedProfile,
         activePackage,
+        activePlan,
         sessionFacts: updatedFacts,
         referencePhoto,
         detectedLanguage,

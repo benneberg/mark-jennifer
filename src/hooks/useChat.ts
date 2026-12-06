@@ -1,5 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
+import { type PlanEditCommand } from '../campaign/plan';
+import { parsePlanIntent } from '../campaign/planIntent';
+import { STRINGS } from '../i18n/strings';
 import { runJenniferTurn } from '../orchestration/jennifer';
+import { detectCampaignIntent } from '../orchestration/router';
 import { AIError } from '../providers/errors';
 import {
   createNewChat,
@@ -14,7 +18,9 @@ import type {
   ActivePanel,
   AppSettings,
   BusinessProfile,
+  CampaignIntake,
   CampaignPackage,
+  CampaignPlan,
   Chat,
   ChatMessage,
   DebugEntry,
@@ -39,6 +45,13 @@ interface UseChatParams {
   onOpenSettingsPanel: () => void;
   onCloseMobilePanel: (panel: ActivePanel) => void;
   onAddLibraryItem: (item: LibraryItem) => void;
+  onProposePlan?: (
+    plan: CampaignPlan,
+    sourceChatId?: string,
+    prefill?: Partial<CampaignIntake>
+  ) => Promise<CampaignPackage>;
+  onEditPlan?: (pkgId: string, commands: PlanEditCommand | PlanEditCommand[]) => Promise<void>;
+  onConfirmPlan?: (pkgId: string, sourceChatId?: string) => Promise<void>;
   pushToast: (message: string, variant?: ToastItem['variant']) => void;
   addDebugEntry: (entry: Omit<DebugEntry, 'id' | 'timestamp'>) => void;
 }
@@ -55,6 +68,9 @@ export function useChat({
   onOpenSettingsPanel,
   onCloseMobilePanel,
   onAddLibraryItem,
+  onProposePlan,
+  onEditPlan,
+  onConfirmPlan,
   pushToast,
   addDebugEntry,
 }: UseChatParams) {
@@ -93,241 +109,358 @@ export function useChat({
       const activeSettings = overrideSettings ?? settings;
       const turnId = generateId();
       let currentChat: Chat = activeChat;
-
-      let baseMessages = messages;
-      if (retryErrorMsgId) {
-        await deleteMessage(retryErrorMsgId);
-        baseMessages = messages.filter((m) => m.id !== retryErrorMsgId);
-      }
-
-      const lastMsg = baseMessages[baseMessages.length - 1];
-      const reuseExistingUserMsg =
-        Boolean(retryErrorMsgId) &&
-        lastMsg?.role === 'user' &&
-        lastMsg.content.trim() === trimmed;
-
-      const prevHistory = reuseExistingUserMsg ? baseMessages.slice(0, -1) : baseMessages;
-      if (reuseExistingUserMsg) {
-        setMessages(baseMessages);
-      } else {
-        const userMsg: ChatMessage = {
-          id: generateId(),
-          chatId: currentChat.id,
-          role: 'user',
-          content: trimmed,
-          timestamp: nowIso(),
-          status: 'complete',
-          turnId,
-        };
-        const updatedMessages = [...baseMessages, userMsg];
-        setMessages(updatedMessages);
-        await saveMessage(userMsg);
-      }
-
-      if (prevHistory.filter((m) => m.role === 'user').length === 0) {
-        const nextTitle = trimmed.slice(0, 60);
-        currentChat = { ...currentChat, title: nextTitle, updatedAt: nowIso() };
-        setActiveChat(currentChat);
-        setChats((prev) => [currentChat, ...prev.filter((c) => c.id !== currentChat.id)]);
-        await updateChat(currentChat);
-      }
-
-      const controller = new AbortController();
-      abortRef.current = controller;
-      streamBufferRef.current = '';
-      handoffTextRef.current = null;
-      delegatedExpertsRef.current = [];
-
-      const assistantMsgId = generateId();
-      const assistantTs = nowIso();
-      let lastDbPersistAt = 0;
-      let hasPersistedStreaming = false;
-
-      setStreamingState({
-        active: true,
-        status: 'Jennifer is thinking…',
-        handoffText: null,
-        expertLabel: null,
-        buffer: '',
-      });
+      let startedStreaming = false;
 
       try {
-        const activePkgForChat =
-          packages.find((p) => p.id === activePackageId) ?? packages[0] ?? null;
-
-        const result = await runJenniferTurn({
-          userMessage: trimmed,
-          history: prevHistory,
-          sessionFacts: currentChat.sessionFacts,
-          referencePhoto: referencePhoto.trim(),
-          settings: activeSettings,
-          guardrails,
-          experts,
-          businessProfile,
-          activePackage: activePkgForChat,
-          signal: controller.signal,
-          callbacks: {
-            onStatus: (status) => {
-              setStreamingState((s) => ({ ...s, status }));
-            },
-            onHandoff: (handoffText, expertNames) => {
-              handoffTextRef.current = handoffText;
-              delegatedExpertsRef.current = expertNames;
-              setStreamingState((s) => ({ ...s, handoffText }));
-            },
-            onExpertActive: (expertName) => {
-              setStreamingState((s) => ({ ...s, expertLabel: expertName }));
-            },
-            onToken: (delta) => {
-              streamBufferRef.current += delta;
-              const nextBuf = streamBufferRef.current;
-              setStreamingState((s) => ({ ...s, buffer: nextBuf }));
-
-              const nowMs = Date.now();
-              if (nextBuf.trim() && nowMs - lastDbPersistAt >= 650) {
-                lastDbPersistAt = nowMs;
-                hasPersistedStreaming = true;
-                saveMessage({
-                  id: assistantMsgId,
-                  chatId: currentChat.id,
-                  role: 'jennifer',
-                  content: nextBuf,
-                  handoffText: handoffTextRef.current ?? undefined,
-                  delegatedExperts: delegatedExpertsRef.current,
-                  timestamp: assistantTs,
-                  status: 'streaming',
-                  savedToLibrary: false,
-                  turnId,
-                }).catch(() => {});
-              }
-            },
-            onParseWarn: (raw) => {
-              addDebugEntry({
-                type: 'parse_warn',
-                summary: 'Jennifer planner returned prose instead of XML; degraded safely.',
-                details: raw.slice(0, 400),
-              });
-            },
-          },
-        });
-
-        const finalText = (result.content || streamBufferRef.current).trim() || 'Done.';
-        const jenniferMsg: ChatMessage = {
-          id: assistantMsgId,
-          chatId: currentChat.id,
-          role: 'jennifer',
-          content: finalText,
-          handoffText: result.handoffText,
-          delegatedExperts: result.delegatedExperts,
-          timestamp: assistantTs,
-          status: 'complete',
-          savedToLibrary: false,
-          turnId,
-        };
-
-        await saveMessage(jenniferMsg);
-        setMessages((curr) => [...curr.filter((m) => m.id !== assistantMsgId), jenniferMsg]);
-        const updatedChat: Chat = {
-          ...currentChat,
-          sessionFacts: result.updatedFacts,
-          updatedAt: nowIso(),
-        };
-        setActiveChat(updatedChat);
-        setChats((prev) => [updatedChat, ...prev.filter((c) => c.id !== updatedChat.id)]);
-        await updateChat(updatedChat);
-
-        addDebugEntry({
-          type: 'turn',
-          summary:
-            result.delegatedExperts.length > 0
-              ? `Delegated to ${result.delegatedExperts.join(', ')}${
-                  result.truncatedDelegates ? ` (+${result.truncatedDelegates} capped)` : ''
-                }`
-              : 'Direct Jennifer reply',
-          callCount: result.callCount,
-          durationMs: result.durationMs,
-          ...(result.usage ? { usage: result.usage } : {}),
-        });
-      } catch (err) {
-        const isAborted =
-          controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError');
-        const errPartial = err instanceof AIError ? err.partialContent ?? '' : '';
-        const partial = (streamBufferRef.current || errPartial).trim();
-
-        if (partial) {
-          const stoppedMsg: ChatMessage = {
-            id: assistantMsgId,
-            chatId: currentChat.id,
-            role: 'jennifer',
-            content: partial,
-            handoffText: handoffTextRef.current ?? undefined,
-            delegatedExperts: delegatedExpertsRef.current,
-            timestamp: assistantTs,
-            status: 'stopped',
-            savedToLibrary: false,
-            turnId,
-          };
-          await saveMessage(stoppedMsg);
-          setMessages((curr) => [...curr.filter((m) => m.id !== assistantMsgId), stoppedMsg]);
-        } else if (hasPersistedStreaming) {
-          await deleteMessage(assistantMsgId).catch(() => {});
+        let baseMessages = messages;
+        if (retryErrorMsgId) {
+          await deleteMessage(retryErrorMsgId);
+          baseMessages = messages.filter((m) => m.id !== retryErrorMsgId);
         }
 
-        if (isAborted) {
-          pushToast(partial ? 'Stopped. Partial response saved.' : 'Stopped.', 'info');
-        } else {
-          const aiErr =
-            err instanceof AIError
-              ? err
-              : new AIError({
-                  code: 'UNKNOWN',
-                  message: err instanceof Error ? err.message : 'Unexpected error',
-                  provider: activeSettings.provider,
-                  raw: err,
-                });
+        const lastMsg = baseMessages[baseMessages.length - 1];
+        const reuseExistingUserMsg =
+          Boolean(retryErrorMsgId) &&
+          lastMsg?.role === 'user' &&
+          lastMsg.content.trim() === trimmed;
 
-          const errMsg: ChatMessage = {
+        const prevHistory = reuseExistingUserMsg ? baseMessages.slice(0, -1) : baseMessages;
+        if (reuseExistingUserMsg) {
+          setMessages(baseMessages);
+        } else {
+          const userMsg: ChatMessage = {
             id: generateId(),
             chatId: currentChat.id,
-            role: 'jennifer',
-            content: aiErr.message,
+            role: 'user',
+            content: trimmed,
             timestamp: nowIso(),
-            status: 'error',
+            status: 'complete',
             turnId,
-            errorData: {
-              code: aiErr.code,
-              provider: aiErr.provider,
-              status: aiErr.status,
-              retryAfterMs: aiErr.retryAfterMs,
-              modelId: activeSettings.model,
-              lastUserMessage: trimmed,
-            },
           };
-          await saveMessage(errMsg);
-          setMessages((curr) => [...curr, errMsg]);
-          addDebugEntry({
-            type: 'error',
-            summary: `${aiErr.code}: ${aiErr.message}`,
-            details: {
-              code: aiErr.code,
-              provider: aiErr.provider,
-              status: aiErr.status,
-              retryAfterMs: aiErr.retryAfterMs,
-              modelId: activeSettings.model,
-              hasPartialContent: Boolean(aiErr.partialContent),
-            },
-          });
+          const updatedMessages = [...baseMessages, userMsg];
+          setMessages(updatedMessages);
+          await saveMessage(userMsg);
         }
-      } finally {
-        isGeneratingRef.current = false;
-        abortRef.current = null;
+
+        if (prevHistory.filter((m) => m.role === 'user').length === 0) {
+          const nextTitle = trimmed.slice(0, 60);
+          currentChat = { ...currentChat, title: nextTitle, updatedAt: nowIso() };
+          setActiveChat(currentChat);
+          setChats((prev) => [currentChat, ...prev.filter((c) => c.id !== currentChat.id)]);
+          await updateChat(currentChat);
+        }
+
+        // Check for an active proposed campaign plan in this chat
+        const latestPlanMsg = [...prevHistory]
+          .reverse()
+          .find((m) => m.kind === 'plan' && m.planId);
+        const activeChatPlan = latestPlanMsg?.planId
+          ? packages.find((p) => p.id === latestPlanMsg.planId)?.plan ?? null
+          : null;
+
+        if (!retryErrorMsgId && activeChatPlan && activeChatPlan.status === 'proposed') {
+          const intent = parsePlanIntent(trimmed, activeChatPlan);
+          if (intent.type === 'confirm') {
+            const isSvConfirm = /\b(ja|japp|jadå|kör|ser\s+bra|toppen|utmärkt|starta|skapa)\b/i.test(
+              trimmed
+            );
+            const confirmMsg: ChatMessage = {
+              id: generateId(),
+              chatId: currentChat.id,
+              role: 'jennifer',
+              content: isSvConfirm
+                ? STRINGS.plan.confirmGeneratingReplySv
+                : STRINGS.plan.confirmGeneratingReply,
+              timestamp: nowIso(),
+              status: 'complete',
+              savedToLibrary: false,
+              turnId,
+            };
+            await saveMessage(confirmMsg);
+            setMessages((curr) => [...curr, confirmMsg]);
+            const touchedChat = { ...currentChat, updatedAt: nowIso() };
+            setActiveChat(touchedChat);
+            setChats((prev) => [touchedChat, ...prev.filter((c) => c.id !== touchedChat.id)]);
+            await updateChat(touchedChat);
+            addDebugEntry({
+              type: 'turn',
+              summary: `Confirmed campaign plan (${activeChatPlan.title})`,
+              callCount: 0,
+              durationMs: 0,
+            });
+            void onConfirmPlan?.(activeChatPlan.id, currentChat.id);
+            return;
+          }
+
+          if (intent.type === 'edit') {
+            if (onEditPlan && intent.commands.length > 0) {
+              await onEditPlan(activeChatPlan.id, intent.commands);
+            }
+            const editMsg: ChatMessage = {
+              id: generateId(),
+              chatId: currentChat.id,
+              role: 'jennifer',
+              content: intent.reply,
+              timestamp: nowIso(),
+              status: 'complete',
+              savedToLibrary: false,
+              turnId,
+            };
+            await saveMessage(editMsg);
+            setMessages((curr) => [...curr, editMsg]);
+            const touchedChat = { ...currentChat, updatedAt: nowIso() };
+            setActiveChat(touchedChat);
+            setChats((prev) => [touchedChat, ...prev.filter((c) => c.id !== touchedChat.id)]);
+            await updateChat(touchedChat);
+            addDebugEntry({
+              type: 'turn',
+              summary: `Updated campaign plan (${intent.commands.length} edit${intent.commands.length === 1 ? '' : 's'})`,
+              callCount: 0,
+              durationMs: 0,
+            });
+            return;
+          }
+        }
+
+        // Propose an inline Plan Card without calling an LLM on booking/campaign requests
+        if (!retryErrorMsgId && (!activeChatPlan || activeChatPlan.status !== 'proposed')) {
+          const proposal = onProposePlan
+            ? detectCampaignIntent(trimmed, businessProfile)
+            : null;
+          if (proposal && onProposePlan) {
+            await onProposePlan(proposal.plan, currentChat.id, proposal.prefill);
+            const planMsg: ChatMessage = {
+              id: generateId(),
+              chatId: currentChat.id,
+              role: 'jennifer',
+              kind: 'plan',
+              planId: proposal.plan.id,
+              content: STRINGS.plan.intro,
+              timestamp: nowIso(),
+              status: 'complete',
+              savedToLibrary: false,
+              turnId,
+            };
+            await saveMessage(planMsg);
+            setMessages((curr) => [...curr, planMsg]);
+            const touchedChat = { ...currentChat, updatedAt: nowIso() };
+            setActiveChat(touchedChat);
+            setChats((prev) => [touchedChat, ...prev.filter((c) => c.id !== touchedChat.id)]);
+            await updateChat(touchedChat);
+            addDebugEntry({
+              type: 'turn',
+              summary: `Proposed campaign plan (${proposal.plan.title})`,
+              callCount: 0,
+              durationMs: 0,
+            });
+            return;
+          }
+        }
+
+        const controller = new AbortController();
+        abortRef.current = controller;
+        streamBufferRef.current = '';
+        handoffTextRef.current = null;
+        delegatedExpertsRef.current = [];
+
+        const assistantMsgId = generateId();
+        const assistantTs = nowIso();
+        let lastDbPersistAt = 0;
+        let hasPersistedStreaming = false;
+
+        startedStreaming = true;
         setStreamingState({
-          active: false,
-          status: null,
+          active: true,
+          status: 'Jennifer is thinking…',
           handoffText: null,
           expertLabel: null,
           buffer: '',
         });
+
+        try {
+          const confirmedPackages = packages.filter((p) => p.status !== 'draft');
+          const activePkgForChat =
+            confirmedPackages.find((p) => p.id === activePackageId) ??
+            confirmedPackages[0] ??
+            null;
+
+          const result = await runJenniferTurn({
+            userMessage: trimmed,
+            history: prevHistory,
+            sessionFacts: currentChat.sessionFacts,
+            referencePhoto: referencePhoto.trim(),
+            settings: activeSettings,
+            guardrails,
+            experts,
+            businessProfile,
+            activePackage: activePkgForChat,
+            activePlan: activeChatPlan?.status === 'proposed' ? activeChatPlan : null,
+            signal: controller.signal,
+            callbacks: {
+              onStatus: (status) => {
+                setStreamingState((s) => ({ ...s, status }));
+              },
+              onHandoff: (handoffText, expertNames) => {
+                handoffTextRef.current = handoffText;
+                delegatedExpertsRef.current = expertNames;
+                setStreamingState((s) => ({ ...s, handoffText }));
+              },
+              onExpertActive: (expertName) => {
+                setStreamingState((s) => ({ ...s, expertLabel: expertName }));
+              },
+              onToken: (delta) => {
+                streamBufferRef.current += delta;
+                const nextBuf = streamBufferRef.current;
+                setStreamingState((s) => ({ ...s, buffer: nextBuf }));
+
+                const nowMs = Date.now();
+                if (nextBuf.trim() && nowMs - lastDbPersistAt >= 650) {
+                  lastDbPersistAt = nowMs;
+                  hasPersistedStreaming = true;
+                  saveMessage({
+                    id: assistantMsgId,
+                    chatId: currentChat.id,
+                    role: 'jennifer',
+                    content: nextBuf,
+                    handoffText: handoffTextRef.current ?? undefined,
+                    delegatedExperts: delegatedExpertsRef.current,
+                    timestamp: assistantTs,
+                    status: 'streaming',
+                    savedToLibrary: false,
+                    turnId,
+                  }).catch(() => {});
+                }
+              },
+              onParseWarn: (raw) => {
+                addDebugEntry({
+                  type: 'parse_warn',
+                  summary: 'Jennifer planner returned prose instead of XML; degraded safely.',
+                  details: raw.slice(0, 400),
+                });
+              },
+            },
+          });
+
+          const finalText = (result.content || streamBufferRef.current).trim() || 'Done.';
+          const jenniferMsg: ChatMessage = {
+            id: assistantMsgId,
+            chatId: currentChat.id,
+            role: 'jennifer',
+            content: finalText,
+            handoffText: result.handoffText,
+            delegatedExperts: result.delegatedExperts,
+            timestamp: assistantTs,
+            status: 'complete',
+            savedToLibrary: false,
+            turnId,
+          };
+
+          await saveMessage(jenniferMsg);
+          setMessages((curr) => [...curr.filter((m) => m.id !== assistantMsgId), jenniferMsg]);
+          const updatedChat: Chat = {
+            ...currentChat,
+            sessionFacts: result.updatedFacts,
+            updatedAt: nowIso(),
+          };
+          setActiveChat(updatedChat);
+          setChats((prev) => [updatedChat, ...prev.filter((c) => c.id !== updatedChat.id)]);
+          await updateChat(updatedChat);
+
+          addDebugEntry({
+            type: 'turn',
+            summary:
+              result.delegatedExperts.length > 0
+                ? `Delegated to ${result.delegatedExperts.join(', ')}${
+                    result.truncatedDelegates ? ` (+${result.truncatedDelegates} capped)` : ''
+                  }`
+                : 'Direct Jennifer reply',
+            callCount: result.callCount,
+            durationMs: result.durationMs,
+            ...(result.usage ? { usage: result.usage } : {}),
+          });
+        } catch (err) {
+          const isAborted =
+            controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError');
+          const errPartial = err instanceof AIError ? err.partialContent ?? '' : '';
+          const partial = (streamBufferRef.current || errPartial).trim();
+
+          if (partial) {
+            const stoppedMsg: ChatMessage = {
+              id: assistantMsgId,
+              chatId: currentChat.id,
+              role: 'jennifer',
+              content: partial,
+              handoffText: handoffTextRef.current ?? undefined,
+              delegatedExperts: delegatedExpertsRef.current,
+              timestamp: assistantTs,
+              status: 'stopped',
+              savedToLibrary: false,
+              turnId,
+            };
+            await saveMessage(stoppedMsg);
+            setMessages((curr) => [...curr.filter((m) => m.id !== assistantMsgId), stoppedMsg]);
+          } else if (hasPersistedStreaming) {
+            await deleteMessage(assistantMsgId).catch(() => {});
+          }
+
+          if (isAborted) {
+            pushToast(partial ? 'Stopped. Partial response saved.' : 'Stopped.', 'info');
+          } else {
+            const aiErr =
+              err instanceof AIError
+                ? err
+                : new AIError({
+                    code: 'UNKNOWN',
+                    message: err instanceof Error ? err.message : 'Unexpected error',
+                    provider: activeSettings.provider,
+                    raw: err,
+                  });
+
+            const errMsg: ChatMessage = {
+              id: generateId(),
+              chatId: currentChat.id,
+              role: 'jennifer',
+              content: aiErr.message,
+              timestamp: nowIso(),
+              status: 'error',
+              turnId,
+              errorData: {
+                code: aiErr.code,
+                provider: aiErr.provider,
+                status: aiErr.status,
+                retryAfterMs: aiErr.retryAfterMs,
+                modelId: activeSettings.model,
+                lastUserMessage: trimmed,
+              },
+            };
+            await saveMessage(errMsg);
+            setMessages((curr) => [...curr, errMsg]);
+            addDebugEntry({
+              type: 'error',
+              summary: `${aiErr.code}: ${aiErr.message}`,
+              details: {
+                code: aiErr.code,
+                provider: aiErr.provider,
+                status: aiErr.status,
+                retryAfterMs: aiErr.retryAfterMs,
+                modelId: activeSettings.model,
+                hasPartialContent: Boolean(aiErr.partialContent),
+              },
+            });
+          }
+        }
+      } finally {
+        isGeneratingRef.current = false;
+        abortRef.current = null;
+        if (startedStreaming) {
+          setStreamingState({
+            active: false,
+            status: null,
+            handoffText: null,
+            expertLabel: null,
+            buffer: '',
+          });
+        }
       }
     },
     [
@@ -338,6 +471,9 @@ export function useChat({
       experts,
       guardrails,
       messages,
+      onConfirmPlan,
+      onEditPlan,
+      onProposePlan,
       packages,
       pushToast,
       referencePhoto,

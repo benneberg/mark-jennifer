@@ -349,7 +349,70 @@ export class MockProvider implements AIProvider {
     }
 
     if (schemaType === 'email') {
+      const audMatch = userPrompt.match(
+        /Email audience:\s*"?(past_guests|warm_inquiries|b2b_partners|opted_in_list)"?/i
+      );
+      const audience = (audMatch?.[1] as
+        | 'past_guests'
+        | 'warm_inquiries'
+        | 'b2b_partners'
+        | 'opted_in_list'
+        | undefined) ?? 'past_guests';
+
+      if (audience === 'b2b_partners') {
+        return JSON.stringify({
+          audience,
+          subjectSv: `Samarbete i vinter — ${bp.businessName}`,
+          subjectEn: `Winter partnership note — ${bp.businessName}`,
+          previewText: `Direct seasonal stays in ${bp.location}`,
+          bodySv:
+            `Hej,\n\nVi hör av oss till utvalda lokala partners inför vintern i ${bp.location}. Vi har öppnat ett fåtal datum för småskaliga vistelser med vedeldad bastu och sjöbad (högst ${guestCap} gäster åt gången) och tar gärna emot förfrågningar från era gäster.${
+              pressLine ? `\n\n${pressLine}.` : ''
+            }\n\nHör gärna av er direkt om ni vill veta mer.`,
+          bodyEn:
+            `Hello,\n\nWe are reaching out to selected local and travel partners ahead of winter in ${bp.location}. We have opened a limited number of quiet dates for small private stays with wood-fired sauna and lake cold plunge (strictly ${guestCap} guests at a time).${
+              pressLine ? `\n\n${pressLine}.` : ''
+            }\n\nFeel free to reply directly if your guests would enjoy an unhurried nature stay.`,
+          ctaSv: `Läs mer på ${siteHost}`,
+          ctaEn: `See details at ${siteHost}`,
+          sendNotes: 'Send only to verified B2B hospitality or tourism partners who opted in.',
+        });
+      }
+
+      if (audience === 'warm_inquiries') {
+        return JSON.stringify({
+          audience,
+          subjectSv: 'Uppföljning: lediga vinterdatum vid sjön',
+          subjectEn: 'Follow-up: open winter dates by the lake',
+          previewText: `${coreOffer} · ${dateWindow}`,
+          bodySv:
+            `Hej igen!\n\nTack för att ni hörde av er till ${bp.businessName} tidigare. Vi har nu öppnat några lugna vinterdatum i ${bp.location} med vedeldad bastu och kallt sjövatten. Klara kvällar syns ibland stjärnhimmel och norrsken över vattnet.`,
+          bodyEn:
+            `Hello again,\n\nThank you for your earlier inquiry with ${bp.businessName}. We have just released a few quiet winter dates in ${bp.location} with wood-fired sauna and cold lake water. On clear evenings, open stars and occasional northern lights appear above the treeline.`,
+          ctaSv: `Se lediga datum på ${siteHost}`,
+          ctaEn: `Check open dates at ${siteHost}`,
+          sendNotes: 'Send to recent warm booking inquiries who asked about seasonal dates.',
+        });
+      }
+
+      if (audience === 'opted_in_list') {
+        return JSON.stringify({
+          audience,
+          subjectSv: 'Vinterstillhet vid sjön — nya datum släppta',
+          subjectEn: 'Winter stillness by the lake — new dates open',
+          previewText: `${coreOffer} · ${dateWindow}`,
+          bodySv:
+            `Hej,\n\nFör dig som följer våra nyhetsbrev: vi har öppnat stilla nätter i ${bp.location} med vedeldad bastu och frisk vinterluft — högst ${guestCap} gäster åt gången. Klara nätter visar sig ibland norrskenet ovanför träden.`,
+          bodyEn:
+            `Hello,\n\nFor our newsletter subscribers: we have opened quiet nights in ${bp.location} with wood-fired sauna warmth and crisp winter air — strictly ${guestCap} guests at a time. On clear nights, northern lights sometimes drift above the trees.`,
+          ctaSv: `Utforska datum på ${siteHost}`,
+          ctaEn: `Explore dates at ${siteHost}`,
+          sendNotes: 'Send only to opted-in subscribers with clear unsubscribe link.',
+        });
+      }
+
       return JSON.stringify({
+        audience: 'past_guests',
         subjectSv: 'Vedeldad bastu vid sjön — lediga datum',
         subjectEn: 'Wood-fired sauna & quiet lake nights — open dates',
         previewText: `${coreOffer} · ${dateWindow}`,
@@ -368,35 +431,124 @@ export class MockProvider implements AIProvider {
     }
 
     if (schemaType === 'ad') {
+      const countMatch = userPrompt.match(/EXACTLY\s+(\d+)\s+distinct\s+ad\s+variants/i);
+      const requestedCount = countMatch ? Math.max(1, Math.min(6, Number(countMatch[1]))) : 2;
+      const formatsMatch = userPrompt.match(/Target ad formats:\s*([^\n.]+)/i);
+      const requestedFormats = formatsMatch
+        ? formatsMatch[1]
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : ['tiktok_9x16', 'ig_feed_4x5'];
+
+      const buildFormatNotes = () => {
+        const notes: Record<string, string> = {};
+        if (requestedFormats.includes('tiktok_9x16')) {
+          notes.tiktok_9x16 = 'Keep headline clear of bottom 20% UI zone; center sensory cue.';
+        }
+        if (requestedFormats.includes('ig_feed_4x5')) {
+          notes.ig_feed_4x5 = 'Keep primary hook in first 125 characters before fold.';
+        }
+        if (requestedFormats.includes('ig_story_9x16')) {
+          notes.ig_story_9x16 = 'Leave top 12% and bottom 14% clear for story controls.';
+        }
+        if (requestedFormats.includes('fb_link_1_91x1')) {
+          notes.fb_link_1_91x1 = 'Headline appears beside horizontal frame; use concise CTA.';
+        }
+        if (requestedFormats.includes('ig_square_1x1')) {
+          notes.ig_square_1x1 = 'Balanced 1:1 text line near upper or lower third.';
+        }
+        if (requestedFormats.includes('fb_feed_4x5')) {
+          notes.fb_feed_4x5 = 'Pair vertical crop with two short sentences.';
+        }
+        return Object.keys(notes).length > 0 ? notes : undefined;
+      };
+
+      const variantPool = [
+        {
+          angle: 'Sensory stillness',
+          headlineSv: 'Bastu. Kallt vatten. Stillhet.',
+          headlineEn: 'Sauna. Cold water. Stillness.',
+          primaryTextSv:
+            `Varm vedeldad bastu vid sjön och lugna kvällar i ${bp.location}. För ${guestCap} gäster åt gången.`,
+          primaryTextEn:
+            `Wood-fired sauna by the lake and quiet nights in ${bp.location}. Strictly ${guestCap} guests at a time.`,
+          cta: 'Check open dates',
+          visualDirection:
+            'Slow static close-up of lantern glow reflecting on dark water ripples at dusk (atmosphere only).',
+          formatNotes: buildFormatNotes(),
+        },
+        {
+          angle: pressLine ? 'Editorial trust' : 'Unhurried retreat',
+          headlineSv: 'Stillhet vid sjön',
+          headlineEn: 'Quiet nights by the water',
+          primaryTextSv: pressLine
+            ? `${pressLine}. Klara nätter syns ibland norrsken över vattnet.`
+            : 'Ved i kaminen, frisk sjöluft och tid att varva ner. Klara nätter syns ibland norrsken över vattnet.',
+          primaryTextEn: pressLine
+            ? `${pressLine}. On clear nights, northern lights sometimes drift above the trees.`
+            : 'Birch fire, crisp lake air, and time to slow down. On clear nights, northern lights sometimes drift above the trees.',
+          cta: 'Learn more',
+          visualDirection:
+            'Tactile frame of glowing birch logs and rising steam in cool blue-hour light (atmosphere only).',
+          formatNotes: buildFormatNotes(),
+        },
+        {
+          angle: 'Contrast of fire and frost',
+          headlineSv: 'Varm glöd i vinterkylan',
+          headlineEn: 'Warm embers in winter air',
+          primaryTextSv:
+            `Kliv från sprakande björkved ut i krispig sjöluft i ${bp.location}. Utan brådska eller folkmassor.`,
+          primaryTextEn:
+            `Step from crackling birch warmth into crisp lakeside air in ${bp.location}. No rush, no crowds.`,
+          cta: 'View dates',
+          visualDirection:
+            'Close-up of frosted pine needles beside soft amber firelight glow on natural wood (atmosphere only).',
+          formatNotes: buildFormatNotes(),
+        },
+        {
+          angle: 'Two-guest solitude',
+          headlineSv: `Tid för ${guestCap} vid vattnet`,
+          headlineEn: `Unhurried stay for ${guestCap}`,
+          primaryTextSv:
+            `En stilla paus för ${guestCap} gäster med bastu och sjö i ${bp.location}. Klara nätter öppnar stjärnhimlen sig.`,
+          primaryTextEn:
+            `A quiet winter reset for ${guestCap} guests with sauna and lake access in ${bp.location}. Clear skies bring starlight when conditions allow.`,
+          cta: 'Book stay',
+          visualDirection:
+            'Warm hands lifting a dark stoneware mug above drifting steam at dawn (atmosphere only).',
+          formatNotes: buildFormatNotes(),
+        },
+        {
+          angle: 'Morning silence',
+          headlineSv: 'Lugn vintermorgon vid sjön',
+          headlineEn: 'Quiet winter dawn by the lake',
+          primaryTextSv:
+            `Vakna till tystnad, frost och rykande kaffe vid sjön i ${bp.location}.`,
+          primaryTextEn:
+            `Wake to frost, deep silence, and steaming coffee beside dark lake water in ${bp.location}.`,
+          cta: 'See availability',
+          visualDirection:
+            'Soft golden morning light catching mist above dark unfrozen water (atmosphere only).',
+          formatNotes: buildFormatNotes(),
+        },
+        {
+          angle: 'Midweek pause',
+          headlineSv: 'Vardagslugn utan skärmar',
+          headlineEn: 'Midweek calm, unplugged',
+          primaryTextSv:
+            `Lämna vardagstempot några nätter för vedeldad bastu och skogsluft i ${bp.location}.`,
+          primaryTextEn:
+            `Leave weekday noise behind for wood-fired sauna warmth and forest air in ${bp.location}.`,
+          cta: 'Check open nights',
+          visualDirection:
+            'Natural linen texture and warm lantern gleam against shadowed pine bark (atmosphere only).',
+          formatNotes: buildFormatNotes(),
+        },
+      ];
+
       return JSON.stringify({
-        variants: [
-          {
-            angle: 'Sensory stillness',
-            headlineSv: 'Bastu. Kallt vatten. Stillhet.',
-            headlineEn: 'Sauna. Cold water. Stillness.',
-            primaryTextSv:
-              `Varm vedeldad bastu vid sjön och lugna kvällar i ${bp.location}. För ${guestCap} gäster åt gången.`,
-            primaryTextEn:
-              `Wood-fired sauna by the lake and quiet nights in ${bp.location}. Strictly ${guestCap} guests at a time.`,
-            cta: 'Check open dates',
-            visualDirection:
-              'Slow static close-up of lantern glow reflecting on dark water ripples at dusk (atmosphere only).',
-          },
-          {
-            angle: pressLine ? 'Editorial trust' : 'Unhurried retreat',
-            headlineSv: 'Stillhet vid sjön',
-            headlineEn: 'Quiet nights by the water',
-            primaryTextSv: pressLine
-              ? `${pressLine}. Klara nätter syns ibland norrsken över vattnet.`
-              : 'Ved i kaminen, frisk sjöluft och tid att varva ner. Klara nätter syns ibland norrsken över vattnet.',
-            primaryTextEn: pressLine
-              ? `${pressLine}. On clear nights, northern lights sometimes drift above the trees.`
-              : 'Birch fire, crisp lake air, and time to slow down. On clear nights, northern lights sometimes drift above the trees.',
-            cta: 'Learn more',
-            visualDirection:
-              'Tactile frame of glowing birch logs and rising steam in cool blue-hour light (atmosphere only).',
-          },
-        ],
+        variants: variantPool.slice(0, requestedCount),
       });
     }
 
@@ -457,38 +609,59 @@ export class MockProvider implements AIProvider {
     }
 
     if (schemaType === 'video') {
+      const shotCountMatch = userPrompt.match(/EXACTLY\s+(\d+)\s+atmospheric\s+shots/i);
+      const requestedShots = shotCountMatch ? Math.max(1, Math.min(5, Number(shotCountMatch[1]))) : 3;
+      const shotPool = [
+        {
+          shotNumber: 1,
+          durationSec: 6,
+          scene: hasRef
+            ? `Anchored to confirmed reference (${refMatch?.[1]}), gentle breeze across surrounding reeds in twilight.`
+            : 'Close-up of glowing birch embers and drifting sparks against cool twilight air.',
+          feeling: 'Quiet warmth against crisp cold',
+          camera: '1x lens, static frame, shallow depth of field',
+          lightAndColor: 'Amber firelight against muted charcoal and blue hour',
+          referenceRequired: hasRef,
+        },
+        {
+          shotNumber: 2,
+          durationSec: 5,
+          scene: 'Steam rising slowly over dark cold water with frosted pine needles in soft foreground.',
+          feeling: 'Crisp stillness before dusk',
+          camera: 'Continuous slow pan right, natural water motion only',
+          lightAndColor: 'Soft blue-hour sidelight, moss and slate tones',
+          referenceRequired: false,
+        },
+        {
+          shotNumber: 3,
+          durationSec: 6,
+          scene: 'Hands in thick wool cuffs lifting a warm stoneware mug in soft morning light.',
+          feeling: 'Unhurried comfort at dawn',
+          camera: 'Macro tactile close-up, static',
+          lightAndColor: 'Golden-hour warmth, cream and natural wood tones',
+          referenceRequired: false,
+        },
+        {
+          shotNumber: 4,
+          durationSec: 5,
+          scene: 'Snow crystals resting on dark shore stones catching soft amber lantern reflection.',
+          feeling: 'Gentle winter contrast',
+          camera: 'Slow push-in, static tripod feel',
+          lightAndColor: 'Deep dusk indigo and warm lantern amber',
+          referenceRequired: false,
+        },
+        {
+          shotNumber: 5,
+          durationSec: 6,
+          scene: 'Fine winter mist drifting across quiet dark lake ripples in early morning calm.',
+          feeling: 'Deep peaceful solitude',
+          camera: 'Locked static wide horizon close on water',
+          lightAndColor: 'Pale dawn silver and cool slate blue',
+          referenceRequired: false,
+        },
+      ];
       return JSON.stringify({
-        shots: [
-          {
-            shotNumber: 1,
-            durationSec: 6,
-            scene: hasRef
-              ? `Anchored to confirmed reference (${refMatch?.[1]}), gentle breeze across surrounding reeds in twilight.`
-              : 'Close-up of glowing birch embers and drifting sparks against cool twilight air.',
-            feeling: 'Quiet warmth against crisp cold',
-            camera: '1x lens, static frame, shallow depth of field',
-            lightAndColor: 'Amber firelight against muted charcoal and blue hour',
-            referenceRequired: hasRef,
-          },
-          {
-            shotNumber: 2,
-            durationSec: 5,
-            scene: 'Steam rising slowly over dark cold water with frosted pine needles in soft foreground.',
-            feeling: 'Crisp stillness before dusk',
-            camera: 'Continuous slow pan right, natural water motion only',
-            lightAndColor: 'Soft blue-hour sidelight, moss and slate tones',
-            referenceRequired: false,
-          },
-          {
-            shotNumber: 3,
-            durationSec: 6,
-            scene: 'Hands in thick wool cuffs lifting a warm stoneware mug in soft morning light.',
-            feeling: 'Unhurried comfort at dawn',
-            camera: 'Macro tactile close-up, static',
-            lightAndColor: 'Golden-hour warmth, cream and natural wood tones',
-            referenceRequired: false,
-          },
-        ],
+        shots: shotPool.slice(0, requestedShots),
       });
     }
 
@@ -506,8 +679,12 @@ export class MockProvider implements AIProvider {
           },
           {
             title: pressLine ? 'Editorial Recognition' : 'Unhurried Hosting',
-            bodySv: pressLine || 'Personligt värdskap med fokus på enkelhet, värme och naturens egen rytm.',
-            bodyEn: pressLine || 'Owner-hosted hospitality centered on simplicity, warmth, and the quiet rhythm of the lake.',
+            bodySv: pressLine
+              ? `Uppmärksammad som ${pressLine}.`
+              : 'Personligt värdskap med fokus på enkelhet, värme och naturens egen rytm.',
+            bodyEn: pressLine
+              ? `Recognized as ${pressLine}.`
+              : 'Owner-hosted hospitality centered on simplicity, warmth, and the quiet rhythm of the lake.',
           },
         ],
         ctaSv: 'Se lediga datum',
