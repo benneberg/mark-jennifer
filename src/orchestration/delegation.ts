@@ -53,7 +53,7 @@ const PROTOCOL_TAGS = new Set([
 
 /**
  * Escapes bare &, <, and > inside text segments between known protocol tags
- * so expressions like "budget < 3000 kr" never break XML parsing.
+ * so expressions like "budget < 500 kr" never break XML parsing.
  */
 function sanitizeProtocolXml(xml: string): string {
   const tagRegex = /<\/?([a-zA-Z_][\w-]*)(\s+expert="[^"]*")?\s*>/g;

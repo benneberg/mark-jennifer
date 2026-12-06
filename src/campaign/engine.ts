@@ -1,4 +1,4 @@
-import { DELIVERABLE_MAX_TOKENS, STRATEGY_MAX_TOKENS } from '../constants';
+import { DELIVERABLE_MAX_TOKENS, DEMO_MODEL_ID, STRATEGY_MAX_TOKENS } from '../constants';
 import { MODEL_METADATA } from '../data/model-metadata';
 import { buildBusinessProfileBlock, buildGuardrailsBlock } from '../orchestration/prompts';
 import { createProvider } from '../providers';
@@ -508,7 +508,7 @@ async function executeDeliverablePool(params: {
     onUpdate,
   } = params;
 
-  const modelId = settings.provider === 'mock' ? 'hedetangen-demo-v1' : settings.model;
+  const modelId = settings.provider === 'mock' ? DEMO_MODEL_ID : settings.model;
   const concurrency = Math.max(
     1,
     params.concurrency ?? getRecommendedConcurrency(settings.provider, modelId)
@@ -701,7 +701,7 @@ export async function generateCampaignPackage(params: {
     onProgress,
     onUpdate,
   } = params;
-  const modelId = settings.provider === 'mock' ? 'hedetangen-demo-v1' : settings.model;
+  const modelId = settings.provider === 'mock' ? DEMO_MODEL_ID : settings.model;
 
   if (!modelId) {
     throw new AIError({
@@ -828,7 +828,7 @@ export async function retryFailedDeliverables(params: {
 }): Promise<CampaignPackage> {
   const { pkg, settings, guardrails, businessProfile, concurrency, signal, onProgress, onUpdate } =
     params;
-  const modelId = settings.provider === 'mock' ? 'hedetangen-demo-v1' : settings.model;
+  const modelId = settings.provider === 'mock' ? DEMO_MODEL_ID : settings.model;
 
   if (!modelId) {
     throw new AIError({
@@ -901,7 +901,7 @@ export async function generateSingleDeliverableModule(params: {
     signal,
     onStepComplete,
   } = params;
-  const modelId = settings.provider === 'mock' ? 'hedetangen-demo-v1' : settings.model;
+  const modelId = settings.provider === 'mock' ? DEMO_MODEL_ID : settings.model;
   if (!modelId) {
     throw new AIError({
       code: 'MODEL_NOT_FOUND',

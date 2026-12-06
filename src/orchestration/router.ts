@@ -45,7 +45,7 @@ export function detectCampaignIntent(
   const parsedBudgetSek = budgetMatch ? Number(budgetMatch[1].replace(/\s+/g, '')) : null;
   const fallbackBudgets = businessProfile?.budgetDefaults ?? [
     '0 SEK (owned channels only)',
-    '3000 SEK ad test',
+    'Paid ad test (capped)',
   ];
   const budgetCeiling = parsedBudgetSek !== null && Number.isFinite(parsedBudgetSek)
     ? `${parsedBudgetSek} SEK`

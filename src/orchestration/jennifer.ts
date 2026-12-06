@@ -1,4 +1,5 @@
 import {
+  DEMO_MODEL_ID,
   DIRECT_CHAT_MAX_TOKENS,
   EXPERT_MAX_TOKENS,
   PLANNER_MAX_TOKENS,
@@ -269,7 +270,7 @@ export async function runJenniferTurn(params: {
   } = params;
   const resolvedProfile = businessProfile ?? (defaultBusinessJson as BusinessProfile);
   const provider = await createProvider(settings.provider);
-  const modelId = settings.provider === 'mock' ? 'hedetangen-demo-v1' : settings.model;
+  const modelId = settings.provider === 'mock' ? DEMO_MODEL_ID : settings.model;
 
   if (!modelId) {
     throw new AIError({

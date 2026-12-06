@@ -56,7 +56,7 @@ export const MODEL_METADATA: Record<ProviderId, Record<string, CuratedModelMeta>
     'gpt-4.1': { free: false, contextWindow: 1000000, bestFor: ['long-context'] },
   },
   mock: {
-    'hedetangen-demo-v1': {
+    'studio-demo-v1': {
       contextWindow: 128000,
       free: true,
       bestFor: ['demo', 'offline-testing'],

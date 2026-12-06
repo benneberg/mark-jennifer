@@ -21,6 +21,8 @@ export function buildBusinessProfileBlock(profile?: BusinessProfile): string {
     `  <location>${escapeFactXml(bp.location)}</location>`,
     bp.tagline ? `  <tagline>${escapeFactXml(bp.tagline)}</tagline>` : '',
     bp.website ? `  <website>${escapeFactXml(bp.website)}</website>` : '',
+    bp.bookingUrl ? `  <booking_url>${escapeFactXml(bp.bookingUrl)}</booking_url>` : '',
+    bp.timezone ? `  <timezone>${escapeFactXml(bp.timezone)}</timezone>` : '',
     `  <accommodation>${escapeFactXml(bp.accommodation)} (capacity ${bp.unitCapacityGuests} guests)</accommodation>`,
     bp.defaultRatePerPersonNightSek > 0
       ? `  <baseline_rate>${bp.defaultRatePerPersonNightSek} SEK per person per night</baseline_rate>`
@@ -111,8 +113,9 @@ export function buildGuardrailsBlock(
   businessProfile?: BusinessProfile
 ): string {
   const ed = guardrails.editable;
+  const defaultSeed = defaultBusinessJson as BusinessProfile;
   const honestyText =
-    businessProfile && businessProfile.businessName !== 'Hedetangen'
+    businessProfile && businessProfile.businessName !== defaultSeed.businessName
       ? `Honesty Rule (highest priority): Never depict, invent, or imply ${businessProfile.businessName}, its ${businessProfile.accommodation}, or unverified buildings, docks, or boats unless a reference photo is supplied. Without a reference, generate only generic atmosphere scenes (water, light, fire, textures, hands, food and drink). Never overpromise weather-dependent phenomena.`
       : guardrails.honestyRule;
 

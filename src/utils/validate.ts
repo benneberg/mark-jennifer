@@ -450,6 +450,8 @@ export const BUSINESS_PROFILE_SCHEMA: JsonSchemaNode = {
     location: { type: 'string', minLength: 1, maxLength: 160 },
     tagline: { type: 'string', maxLength: 160 },
     website: { type: 'string', maxLength: 240 },
+    bookingUrl: { type: 'string', maxLength: 300 },
+    timezone: { type: 'string', maxLength: 80 },
     accommodation: { type: 'string', minLength: 1, maxLength: 240 },
     unitCapacityGuests: { type: 'integer', minimum: 1, maximum: 500 },
     defaultRatePerPersonNightSek: { type: 'number', minimum: 0, maximum: 500000 },

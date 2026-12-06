@@ -104,7 +104,7 @@ export function ExpertEditor({
 
   const handleExportExperts = () => {
     downloadText(
-      `hedetangen-experts-${nowIso().slice(0, 10)}.json`,
+      `studio-experts-${nowIso().slice(0, 10)}.json`,
       JSON.stringify(experts, null, 2),
       'application/json'
     );
@@ -159,8 +159,8 @@ export function ExpertEditor({
         <div className="flex items-start gap-2 p-3.5 rounded-[18px] glass-surface border border-[var(--border)] text-xs text-[var(--text-muted)]">
           <Lock className="w-3.5 h-3.5 text-[var(--tangerine)] shrink-0 mt-0.5" />
           <span>
-            Hedetangen Brand DNA &amp; Honesty Rule are injected automatically at call time — you do
-            not need to paste them here.
+            Your Brand DNA &amp; Honesty Rule are injected automatically at call time — you do not
+            need to paste them here.
           </span>
         </div>
 

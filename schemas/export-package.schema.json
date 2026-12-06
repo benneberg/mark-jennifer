@@ -13,7 +13,7 @@
       "additionalProperties": false,
       "required": ["name", "version"],
       "properties": {
-        "name": { "type": "string", "const": "Hedetangen AI Marketing Studio" },
+        "name": { "type": "string", "pattern": "AI Marketing Studio$" },
         "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" }
       }
     },

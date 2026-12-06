@@ -23,6 +23,8 @@ export function BusinessProfileEditor({
   const [location, setLocation] = useState(profile.location);
   const [tagline, setTagline] = useState(profile.tagline);
   const [website, setWebsite] = useState(profile.website);
+  const [bookingUrl, setBookingUrl] = useState(profile.bookingUrl ?? profile.website);
+  const [timezone, setTimezone] = useState(profile.timezone ?? 'Europe/Stockholm');
   const [accommodation, setAccommodation] = useState(profile.accommodation);
   const [unitCapacityGuests, setUnitCapacityGuests] = useState(
     String(profile.unitCapacityGuests)
@@ -53,6 +55,8 @@ export function BusinessProfileEditor({
     setLocation(profile.location);
     setTagline(profile.tagline);
     setWebsite(profile.website);
+    setBookingUrl(profile.bookingUrl ?? profile.website);
+    setTimezone(profile.timezone ?? 'Europe/Stockholm');
     setAccommodation(profile.accommodation);
     setUnitCapacityGuests(String(profile.unitCapacityGuests));
     setDefaultRateSek(String(profile.defaultRatePerPersonNightSek));
@@ -95,6 +99,8 @@ export function BusinessProfileEditor({
       location: location.trim() || defaults.location,
       tagline: tagline.trim() || defaults.tagline,
       website: website.trim() || defaults.website,
+      ...(bookingUrl.trim() ? { bookingUrl: bookingUrl.trim() } : {}),
+      ...(timezone.trim() ? { timezone: timezone.trim() } : {}),
       accommodation: accommodation.trim() || defaults.accommodation,
       unitCapacityGuests: Number.isFinite(capacity) && capacity >= 1 ? Math.round(capacity) : 2,
       defaultRatePerPersonNightSek:
@@ -339,14 +345,41 @@ export function BusinessProfileEditor({
           />
         </div>
 
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-[var(--text-muted)] mb-1">
+              Website
+            </label>
+            <input
+              type="text"
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+              className={`min-h-[42px] ${fieldCls}`}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[var(--text-muted)] mb-1">
+              Booking URL
+            </label>
+            <input
+              type="text"
+              value={bookingUrl}
+              onChange={(e) => setBookingUrl(e.target.value)}
+              placeholder="https://..."
+              className={`min-h-[42px] ${fieldCls}`}
+            />
+          </div>
+        </div>
+
         <div>
           <label className="block text-xs font-semibold text-[var(--text-muted)] mb-1">
-            Website
+            Timezone (IANA)
           </label>
           <input
             type="text"
-            value={website}
-            onChange={(e) => setWebsite(e.target.value)}
+            value={timezone}
+            onChange={(e) => setTimezone(e.target.value)}
+            placeholder="Europe/Stockholm"
             className={`min-h-[42px] ${fieldCls}`}
           />
         </div>

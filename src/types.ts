@@ -192,6 +192,8 @@ export interface BusinessProfile {
   location: string;
   tagline: string;
   website: string;
+  bookingUrl?: string;
+  timezone?: string;
   accommodation: string;
   unitCapacityGuests: number;
   defaultRatePerPersonNightSek: number;
@@ -364,7 +366,7 @@ export interface ExportPackage {
   schemaVersion: 1;
   exportedAt: string;
   app: {
-    name: 'Hedetangen AI Marketing Studio';
+    name: string;
     version: string;
   };
   experts: Expert[];

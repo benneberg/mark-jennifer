@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { buildWinterBookingsPreset } from '../src/campaign/presets.ts';
 import { generateCampaignPackage } from '../src/campaign/engine.ts';
+import { DEMO_MODEL_ID } from '../src/constants.ts';
 import { createSeedGuardrails } from '../src/data/seed-guardrails.ts';
 import { getDefaultBusinessProfile } from '../src/storage/entities.ts';
 import { saveApiKey } from '../src/storage/crypto.ts';
@@ -40,7 +41,7 @@ async function main() {
     await saveApiKey(provider, apiKey, false);
   } else {
     provider = 'mock';
-    model = 'hedetangen-demo-v1';
+    model = DEMO_MODEL_ID;
   }
 
   const businessProfile = getDefaultBusinessProfile();
@@ -59,7 +60,7 @@ async function main() {
     debug: false,
   };
 
-  console.log(`\nHedetangen Campaign Engine Eval — Provider: ${provider} | Model: ${model}`);
+  console.log(`\nMark & Jennifer Campaign Engine Eval — Provider: ${provider} | Model: ${model}`);
   console.log('Running golden winter bookings preset...\n');
 
   const start = Date.now();

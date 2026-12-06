@@ -105,7 +105,7 @@ export function calendarToICS(items: CampaignCalendarItem[], campaignName: strin
 
     lines.push(
       'BEGIN:VEVENT',
-      `UID:hedetangen-${cleanDate}-${idx}@hedetangen.local`,
+      `UID:studio-${cleanDate}-${idx}@studio.local`,
       `DTSTAMP:${stamp}`,
       `DTSTART;VALUE=DATE:${cleanDate}`,
       `DTEND;VALUE=DATE:${dtEnd}`,
@@ -127,7 +127,7 @@ export function buildPackageHandbookMarkdown(
   const parts: string[] = [
     `# ${pkg.name}`,
     '',
-    `> Prepared for ${businessProfile?.businessName ?? 'Hedetangen'} · ${pkg.intake.dateWindow} · Status: ${pkg.status} · Checklist ${doneCount}/${pkg.checklist.length} done`,
+    `> Prepared for ${businessProfile?.businessName ?? 'Studio'} · ${pkg.intake.dateWindow} · Status: ${pkg.status} · Checklist ${doneCount}/${pkg.checklist.length} done`,
     '',
     '## Campaign Brief',
     `- **Goal:** ${pkg.intake.goal}`,
@@ -308,7 +308,7 @@ export function buildCompletePackageZip(
         pkg.name.toUpperCase(),
         '='.repeat(Math.max(12, pkg.name.length)),
         '',
-        `Prepared for: ${businessProfile?.businessName ?? 'Hedetangen'}`,
+        `Prepared for: ${businessProfile?.businessName ?? 'Studio'}`,
         `Window: ${pkg.intake.dateWindow}`,
         `Open capacity: ${pkg.intake.openNightsOrCapacity}`,
         `Budget ceiling: ${pkg.intake.budgetCeiling}`,

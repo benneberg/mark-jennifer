@@ -21,7 +21,7 @@ export class ErrorBoundary extends React.Component<
 
   override componentDidCatch(error: Error, info: React.ErrorInfo): void {
     // No telemetry by design: surface it locally instead.
-    console.error('Hedetangen Studio render error', error, info.componentStack);
+    console.error('Studio render error', error, info.componentStack);
   }
 
   override render(): React.ReactNode {

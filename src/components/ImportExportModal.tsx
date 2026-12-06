@@ -43,7 +43,7 @@ export function ImportExportModal({
   const handleExport = async () => {
     const pkg = await buildExportPackage(includeChats);
     const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
-    downloadBlob(`hedetangen-studio-${todaySlug()}.json`, blob);
+    downloadBlob(`studio-backup-${todaySlug()}.json`, blob);
     onNotify(
       `Exported ${pkg.experts.length} experts and ${pkg.library.length} library items (API keys excluded).`,
       'success'

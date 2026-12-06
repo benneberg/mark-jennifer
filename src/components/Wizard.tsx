@@ -75,7 +75,7 @@ export function Wizard({
   const budgetPresets =
     businessProfile.budgetDefaults?.length
       ? businessProfile.budgetDefaults
-      : ['0 SEK (owned channels only)', '1500 SEK max ad spend', '3000 SEK max ad spend'];
+      : ['0 SEK (owned channels only)', 'Low capped ad spend', 'Standard ad test'];
 
   const [quickStart, setQuickStart] = useState(false);
   const [step, setStep] = useState<1 | 2 | 3>(1);

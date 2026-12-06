@@ -66,7 +66,7 @@ export function LibraryPanel({
     if (targetItems.length === 0) return;
     if (format === 'json') {
       downloadText(
-        `hedetangen-library-${todaySlug()}.json`,
+        `studio-library-${todaySlug()}.json`,
         JSON.stringify(targetItems, null, 2),
         'application/json'
       );
@@ -77,7 +77,7 @@ export function LibraryPanel({
             `# ${it.title}\n\n- Type: ${it.type}\n- Tags: ${it.tags.join(', ') || 'none'}\n- Saved: ${it.createdAt}\n\n${it.content}\n\n---\n`
         )
         .join('\n');
-      downloadText(`hedetangen-library-${todaySlug()}.md`, md, 'text/markdown');
+      downloadText(`studio-library-${todaySlug()}.md`, md, 'text/markdown');
     }
     onNotify(`Exported ${targetItems.length} item(s).`, 'success');
   };

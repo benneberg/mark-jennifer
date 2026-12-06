@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  DEMO_MODEL_ID,
   DIRECT_CHAT_MAX_TOKENS,
   EXPERT_MAX_TOKENS,
   HISTORY_MAX_EXPERT_MESSAGES,
@@ -171,7 +172,7 @@ test('prompts enforce sensitivity rules, bilingual SV/EN preservation, and sessi
   const experts = createSeedExperts();
   const settings: AppSettings = {
     provider: 'mock',
-    model: 'hedetangen-demo-v1',
+    model: DEMO_MODEL_ID,
     temperature: 0.5,
     language: 'auto',
     machinePrompt: '',
@@ -203,7 +204,7 @@ test('MockProvider routes Strategist cleanly without colliding with Analyst and 
   const guardrails = createSeedGuardrails();
   const settings: AppSettings = {
     provider: 'mock',
-    model: 'hedetangen-demo-v1',
+    model: DEMO_MODEL_ID,
     temperature: 0.5,
     language: 'auto',
     machinePrompt: '',
@@ -261,7 +262,7 @@ test('MockProvider routes Strategist cleanly without colliding with Analyst and 
   // Test Strategist prompt doesn't accidentally match Business & Pricing Analyst inside MockProvider
   const strategist = experts.find((e) => e.name === 'Marketing Strategist')!;
   const strategistRes = await provider.chat({
-    model: 'hedetangen-demo-v1',
+    model: DEMO_MODEL_ID,
     messages: [
       { role: 'system', content: buildExpertPrompt({ expert: strategist, guardrails, settings }) },
       { role: 'user', content: '<task>Plan winter channels</task>' },
@@ -305,7 +306,7 @@ test('detectMessageLanguage identifies Turn 3 Swedish and disables repeat clarif
   const guardrails = createSeedGuardrails();
   const settings: AppSettings = {
     provider: 'mock',
-    model: 'hedetangen-demo-v1',
+    model: DEMO_MODEL_ID,
     temperature: 0.5,
     language: 'auto',
     machinePrompt: '',
@@ -540,7 +541,7 @@ test('generateCampaignPackage builds valid CampaignPackage, validates schema, an
   const profile = getDefaultBusinessProfile();
   const settings: AppSettings = {
     provider: 'mock',
-    model: 'hedetangen-demo-v1',
+    model: DEMO_MODEL_ID,
     temperature: 0.3,
     language: 'bilingual',
     machinePrompt: '',
@@ -650,6 +651,127 @@ test('detectCampaignIntent detects booking requests and pre-fills intake safely'
   const miss = detectCampaignIntent('Can you rewrite that caption shorter?', profile);
   assert.equal(miss, null);
 });
+
+test('custom BusinessProfile with bookingUrl and timezone flows cleanly without Hedetangen defaults', async () => {
+  const { buildBusinessProfileBlock } = await import('../src/orchestration/prompts.ts');
+  const { detectCampaignIntent } = await import('../src/orchestration/router.ts');
+  const { BUSINESS_PROFILE_SCHEMA } = await import('../src/utils/validate.ts');
+  const { getDefaultBusinessProfile } = await import('../src/storage/entities.ts');
+
+  const defaults = getDefaultBusinessProfile();
+  assert.equal(defaults.bookingUrl, 'https://hedetangen.com');
+  assert.equal(defaults.timezone, 'Europe/Stockholm');
+
+  const customProfile = {
+    businessName: 'Fjord Bakery',
+    owners: ['Siri', 'Erik'],
+    location: 'Bergen, Norway',
+    tagline: 'Slow-fermented morning bread',
+    website: 'https://fjordbakery.no',
+    bookingUrl: 'https://fjordbakery.no/order',
+    timezone: 'Europe/Oslo',
+    accommodation: 'Bakery café & tasting counter',
+    unitCapacityGuests: 24,
+    defaultRatePerPersonNightSek: 450,
+    offerings: ['Sourdough loaves', 'Cardamom buns', 'Weekend tasting table'],
+    extras: ['Stone hearth tour', 'Filter coffee flight'],
+    verifiedPress: ['Bergens Tidende Best Bakery 2025'],
+    voice: 'Warm, grounded, local ingredients',
+    defaultChannels: ['Instagram', 'Newsletter'],
+    defaultOffer: 'Weekend stone-hearth sourdough & tasting box',
+    budgetDefaults: ['0 SEK (owned channels only)', '1000 SEK max ad spend'],
+    seasonKeywords: ['winter', 'cardamom', 'rye'],
+    doNotMention: ['hospital', 'baby'],
+    updatedAt: '2026-02-01T10:00:00.000Z',
+  };
+
+  const schemaRes = validateSchema(customProfile, BUSINESS_PROFILE_SCHEMA);
+  assert.equal(schemaRes.valid, true, JSON.stringify(schemaRes.errors));
+
+  const profileXml = buildBusinessProfileBlock(customProfile);
+  assert.ok(profileXml.includes('<booking_url>https://fjordbakery.no/order</booking_url>'));
+  assert.ok(profileXml.includes('<timezone>Europe/Oslo</timezone>'));
+  assert.ok(!profileXml.includes('Hedetangen'));
+  assert.ok(!profileXml.includes('AuroraHut'));
+
+  const intent = detectCampaignIntent('We need more bookings for winter weekend tasting', customProfile);
+  assert.ok(intent);
+  assert.equal(intent.prefill.coreOffer, 'Weekend stone-hearth sourdough & tasting box');
+  assert.deepEqual(intent.prefill.channels, ['Instagram', 'Newsletter']);
+  assert.equal(intent.prefill.budgetCeiling, '1000 SEK max ad spend');
+
+  const provider = new MockProvider();
+  const experts = createSeedExperts();
+  const guardrails = createSeedGuardrails();
+  const copywriter = experts.find((e) => e.name === 'Copywriter')!;
+  const analyst = experts.find((e) => e.name === 'Business & Pricing Analyst')!;
+
+  const copyRes = await provider.chat({
+    model: DEMO_MODEL_ID,
+    stage: 'expert',
+    messages: [
+      {
+        role: 'system',
+        content: buildExpertPrompt({
+          expert: copywriter,
+          guardrails,
+          settings: {
+            provider: 'mock',
+            model: DEMO_MODEL_ID,
+            temperature: 0.4,
+            language: 'bilingual',
+            machinePrompt: '',
+            theme: 'light',
+            rememberKey: false,
+            strictMode: true,
+            debug: false,
+          },
+          businessProfile: customProfile,
+        }),
+      },
+      { role: 'user', content: '<task>Write winter bakery promo copy highlighting press acclaim</task>' },
+    ],
+  });
+  assert.ok(copyRes.content.includes('fjordbakery.no/order'));
+  assert.ok(copyRes.content.includes('Bergen, Norway'));
+  assert.ok(copyRes.content.includes('24'));
+  assert.ok(copyRes.content.includes('Bergens Tidende Best Bakery 2025'));
+  assert.ok(!copyRes.content.includes('Hedetangen'));
+  assert.ok(!copyRes.content.includes('AuroraHut'));
+  assert.ok(!copyRes.content.includes('Visit Sweden'));
+
+  const analystRes = await provider.chat({
+    model: DEMO_MODEL_ID,
+    stage: 'expert',
+    messages: [
+      {
+        role: 'system',
+        content: buildExpertPrompt({
+          expert: analyst,
+          guardrails,
+          settings: {
+            provider: 'mock',
+            model: DEMO_MODEL_ID,
+            temperature: 0.4,
+            language: 'en',
+            machinePrompt: '',
+            theme: 'light',
+            rememberKey: false,
+            strictMode: true,
+            debug: false,
+          },
+          businessProfile: customProfile,
+        }),
+      },
+      { role: 'user', content: '<task>Estimate ROI for 1800 SEK ad spend</task>' },
+    ],
+  });
+  assert.ok(analystRes.content.includes('Fjord Bakery'));
+  assert.ok(analystRes.content.includes('1,800 SEK'));
+  assert.ok(!analystRes.content.includes('1,750 SEK'));
+  assert.ok(!analystRes.content.includes('3,000 SEK'));
+});
+
 
 
 

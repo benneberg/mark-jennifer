@@ -20,7 +20,7 @@ export class OpenRouterProvider implements AIProvider {
   }
 
   private headers(): Record<string, string> {
-    const referer = typeof window !== 'undefined' ? window.location.origin : 'https://hedetangen.app';
+    const referer = typeof window !== 'undefined' ? window.location.origin : 'https://localhost';
     return {
       Authorization: `Bearer ${this.apiKey}`,
       'HTTP-Referer': referer,

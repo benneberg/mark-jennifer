@@ -7,7 +7,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { APP_VERSION, PRIVACY_NOTICE } from '../constants';
+import { APP_NAME, APP_VERSION, DEMO_MODEL_ID, PRIVACY_NOTICE } from '../constants';
 import {
   hasStoredKeyRecord,
   isWebCryptoAvailable,
@@ -114,7 +114,7 @@ export function SettingsPanel({
   };
 
   const handleProviderChange = async (provider: ProviderId) => {
-    const savedModel = provider === 'mock' ? 'hedetangen-demo-v1' : getLastModelForProvider(provider);
+    const savedModel = provider === 'mock' ? DEMO_MODEL_ID : getLastModelForProvider(provider);
     await onUpdateSettings({
       provider,
       model: savedModel,
@@ -216,7 +216,7 @@ export function SettingsPanel({
 
         {settings.provider === 'mock' && (
           <div className="p-3 rounded-[16px] bg-[var(--surface-muted)] border border-[var(--border)] text-xs text-[var(--text-muted)]">
-            Demo Mode runs offline in your browser with simulated Hedetangen Brand DNA responses.
+            Demo Mode runs offline in your browser with simulated Brand DNA responses grounded in your Business Profile.
           </div>
         )}
       </section>
@@ -596,7 +596,7 @@ export function SettingsPanel({
           onClick={handleVersionTap}
           className="text-[11px] font-mono-tabular text-[var(--text-faint)] hover:text-[var(--text-muted)]"
         >
-          Hedetangen AI Studio v{APP_VERSION}
+          {APP_NAME} v{APP_VERSION}
         </button>
       </section>
 

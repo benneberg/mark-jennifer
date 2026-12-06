@@ -1,18 +1,21 @@
-export const APP_NAME = 'Hedetangen AI Marketing Studio';
+export const APP_NAME = 'Mark & Jennifer AI Marketing Studio';
 export const APP_VERSION = '1.0.0';
 export const SCHEMA_VERSION = 1;
 
+// Keep existing IndexedDB database name so owner data from earlier versions is preserved non-destructively.
 export const DB_NAME = 'hedetangen-studio';
 export const DB_VERSION = 2;
 
+export const DEMO_MODEL_ID = 'studio-demo-v1';
+
 export const LS_KEYS = {
-  THEME: 'hedetangen.theme',
-  LAST_PROVIDER: 'hedetangen.lastProvider',
-  LAST_MODEL: 'hedetangen.lastModel',
-  LAST_MODEL_BY_PROVIDER: 'hedetangen.lastModelByProvider',
-  ONBOARDED: 'hedetangen.onboarded',
-  RAIL_PINNED: 'hedetangen.railPinned',
-  JSON_MODE_SUPPORT: 'hedetangen.jsonModeSupport',
+  THEME: 'studio.theme',
+  LAST_PROVIDER: 'studio.lastProvider',
+  LAST_MODEL: 'studio.lastModel',
+  LAST_MODEL_BY_PROVIDER: 'studio.lastModelByProvider',
+  ONBOARDED: 'studio.onboarded',
+  RAIL_PINNED: 'studio.railPinned',
+  JSON_MODE_SUPPORT: 'studio.jsonModeSupport',
 } as const;
 
 export const MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -31,4 +34,4 @@ export const STRATEGY_MAX_TOKENS = 4096;
 export const DELIVERABLE_MAX_TOKENS = 4096;
 
 export const PRIVACY_NOTICE =
-  'Hedetangen AI Studio runs entirely in your browser. Your API key and your content stay on this device, encrypted where the browser allows it. When you chat, the text goes straight from your browser to your chosen provider using your key — never to Hedetangen or any other server. The one third-party request is our two web fonts, loaded from Google Fonts; nothing from your chats or keys is included. Export a backup regularly.';
+  'Mark & Jennifer AI Marketing Studio runs entirely in your browser. Your API key and your content stay on this device, encrypted where the browser allows it. When you chat, the text goes straight from your browser to your chosen provider using your key — never to any intermediary server. The one third-party request is our two web fonts, loaded from Google Fonts; nothing from your chats or keys is included. Export a backup regularly.';

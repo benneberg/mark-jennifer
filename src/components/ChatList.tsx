@@ -101,7 +101,12 @@ export function ChatList({
     const cleanTitle = firstLine.replace(/^[#*\-\s]+/, '').slice(0, 80);
     setSaveTitle(cleanTitle || 'Saved output');
     setSaveType('copy');
-    setSaveTags('hedetangen');
+    const brandTag =
+      businessProfile?.businessName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'studio';
+    setSaveTags(brandTag);
     setSavePopoverId(msg.id);
   };
 
@@ -150,8 +155,9 @@ export function ChatList({
                 Hi, I&apos;m Jennifer
               </h1>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                Your Hedetangen marketing partner. Tell me what you need — social captions, booking
-                campaigns, pricing scenarios, or visual briefs grounded in your Brand DNA.
+                Your {businessProfile?.businessName || 'studio'} marketing partner. Tell me what you
+                need — social captions, booking campaigns, pricing scenarios, or visual briefs
+                grounded in your Brand DNA.
               </p>
 
               {!isConfigured && (

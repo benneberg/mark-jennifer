@@ -12,7 +12,7 @@ import { GuardrailsEditor } from './components/GuardrailsEditor';
 import { LibraryPanel } from './components/LibraryPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { ToastContainer } from './components/ToastContainer';
-import { LS_KEYS } from './constants';
+import { DEMO_MODEL_ID, LS_KEYS } from './constants';
 import { MODEL_METADATA } from './data/model-metadata';
 import { createSeedGuardrails } from './data/seed-guardrails';
 import { useCampaigns } from './hooks/useCampaigns';
@@ -338,7 +338,7 @@ export default function App() {
   const handleEnableDemoMode = useCallback(async () => {
     await handleUpdateSettings({
       provider: 'mock',
-      model: 'hedetangen-demo-v1',
+      model: DEMO_MODEL_ID,
     });
     const demoModels = await fetchAndCacheModels('mock');
     setModels(demoModels.models);
@@ -460,7 +460,7 @@ export default function App() {
     [businessProfile.businessName, pushToast]
   );
 
-  const brandDisplayName = businessProfile.businessName || 'Hedetangen';
+  const brandDisplayName = businessProfile.businessName || 'Studio';
 
   const panelTitles: Record<Exclude<ActivePanel, null>, string> = {
     chats: `Chats (${chats.length})`,

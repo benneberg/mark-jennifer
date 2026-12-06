@@ -144,10 +144,10 @@ export function extractDeterministicFacts(
   );
   if (matchingSeasonKeywords.length > 0) {
     patch.focus = `${matchingSeasonKeywords.slice(0, 3).join(', ')} campaign`;
-  } else if (/(sauna|bastu).*(ice\s*bath|isbad)|(ice\s*bath|isbad).*(sauna|bastu)/i.test(lower)) {
-    patch.focus = 'Winter sauna and ice bath campaign';
-  } else if (/(winter|vinter)/i.test(lower) && /(aurora|norrsken|sauna|bastu)/i.test(lower)) {
-    patch.focus = 'Winter campaign (sauna, ice bath, weather-conditional aurora)';
+  } else if (/(winter|vinter)/i.test(lower)) {
+    patch.focus = 'Winter seasonal campaign';
+  } else if (/(spring|vår|summer|sommar|autumn|höst)/i.test(lower)) {
+    patch.focus = 'Seasonal campaign';
   }
 
   if (referencePhoto !== undefined) {

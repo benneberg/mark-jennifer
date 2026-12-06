@@ -1,4 +1,4 @@
-import { APP_NAME, APP_VERSION, LS_KEYS, SCHEMA_VERSION } from '../constants';
+import { APP_NAME, APP_VERSION, DEMO_MODEL_ID, LS_KEYS, SCHEMA_VERSION } from '../constants';
 import defaultBusinessJson from '../data/business.json';
 import { createSeedExperts } from '../data/seed-experts';
 import { createSeedGuardrails, IMMUTABLE_HONESTY_RULE } from '../data/seed-guardrails';
@@ -243,7 +243,7 @@ export async function loadSettings(): Promise<AppSettings> {
 }
 
 export function getLastModelForProvider(provider: ProviderId): string {
-  if (provider === 'mock') return 'hedetangen-demo-v1';
+  if (provider === 'mock') return DEMO_MODEL_ID;
   try {
     const raw = safeGetItem(LS_KEYS.LAST_MODEL_BY_PROVIDER);
     if (!raw) return '';
@@ -610,10 +610,13 @@ export async function validateImportPackage(rawText: string): Promise<ImportVali
     errors.push(`Unsupported schemaVersion "${String(obj.schemaVersion)}". Expected 1.`);
   }
 
+  const appName =
+    typeof obj.app === 'object' && obj.app !== null
+      ? (obj.app as Record<string, unknown>).name
+      : undefined;
   if (
-    typeof obj.app !== 'object' ||
-    obj.app === null ||
-    (obj.app as Record<string, unknown>).name !== APP_NAME
+    typeof appName !== 'string' ||
+    (appName !== APP_NAME && !appName.endsWith('AI Marketing Studio'))
   ) {
     errors.push(`Invalid app.name. Expected "${APP_NAME}".`);
   }

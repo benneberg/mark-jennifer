@@ -1,0 +1,389 @@
+# Mark & Jennifer: Implementation Brief for Gemini
+
+**Audience:** Gemini in Google AI Studio, working on the existing `mark-jennifer` repository (`hedetangen-ai-studio`).
+**Goal:** Turn the app from "a wizard that generates a package" into the guided campaign flow described in section 3, with production-ready ad creatives, emails, a WordPress-ready landing page, and a complete export.
+
+Read this whole document before changing code. Work **one phase at a time** (section 6). Do not start a phase until the previous one passes its Definition of Done.
+
+---
+
+## 1. How to work (rules for Gemini)
+
+1. **Small, reviewable changes.** Do not rewrite or reformat files you are not changing. `App.tsx` is already large: put new UI in new component files and add only minimal wiring to `App.tsx`.
+2. **After every phase run:** `npm run typecheck`, `npm test`, `npm run eval -- --mock`, `npm run build`. All must pass. Report the results.
+3. **Add tests for every new pure function** (`tests/*.test.ts`, `node:test` via `tsx`, `fake-indexeddb` for storage). Existing 65 tests must keep passing.
+4. **No new network access.** The CSP (`vite.config.ts`) allows only `'self'`, the three AI providers, and Google Fonts. Do not add CDNs, analytics, or remote images. Everything new runs in the browser.
+5. **No new runtime dependencies** unless a phase explicitly allows one. Prefer the platform: Canvas 2D, `createImageBitmap`, `Blob`, `IndexedDB`, `File`.
+6. **Never weaken the honesty system.** Brand DNA, the guardrails, schema validation with repair retries, and `honestyLint.ts` apply to every new deliverable and to all text that ends up on an image.
+7. **Never silently overwrite owner work.** Anything that changes an existing deliverable must go through the existing `history` revision mechanism and must be undoable.
+8. **Mobile first.** Every new screen must be usable at 375 px width with 44 px minimum touch targets, keyboard accessible, and with visible focus states.
+9. **Language.** All generated content stays bilingual (SV and EN) where the current deliverables are. UI strings that are new should be English now, but put them in one `src/i18n/strings.ts` object so Swedish can be added later.
+10. At the end of each phase output: (a) list of files created or changed, (b) test results, (c) anything you were unsure about, as questions.
+
+---
+
+## 2. Current state (verified against the code)
+
+Use these facts. Do not re-invent what exists.
+
+**Stack:** React 19, TypeScript strict, Vite 8, client-only, BYOK (Groq, OpenRouter, OpenAI, Mock/Demo). IndexedDB via `src/storage/db.ts` (`DB_VERSION = 2` in `src/constants.ts`; stores include `experts, guardrails, chats, messages, library, settings, keys, crypto, meta, packages`).
+
+**Campaign domain (`src/types.ts`):**
+- `CampaignDeliverableKind = 'social' | 'email' | 'ad' | 'calendar' | 'video' | 'landing' | 'research'`
+- `CampaignIntake` has: `goal, audiences[], language, channels[], deliverables[] (kinds only), dateWindow, startDate?, endDate?, maxPostsPerWeek?, budgetSek?, openNights?, openNightsOrCapacity, coreOffer, priceAnchor?, budgetCeiling, hoursPerWeek, referencePhoto? (a text description, not an image), notes?`
+- `CampaignDeliverable` has: `id, kind, title, markdown, structured, lintIssues[], repaired, status: 'draft'|'approved', step?, error?, attempts?, overrideReason?, history?: CampaignDeliverableRevision[], createdAt`
+- `CampaignPackage` has: `id, name, status, intake, strategy, checklist[], deliverables[], lintSummary, runLog?, sourceChatId?, createdAt, updatedAt`
+
+**Engine (`src/campaign/engine.ts`):** `generateCampaignPackage`, `retryFailedDeliverables`, `generateSingleDeliverableModule({kind, intake, settings, guardrails, businessProfile, strategy?, extraContext?, signal, onStepComplete?})`, `executeDeliverablePool`, `runStructuredJsonWithRepair`, `buildDeliverableUserPrompt`, `buildStrategyContextBlock`, `getRecommendedConcurrency`, `DELIVERABLE_TITLES`.
+
+**Schemas (`src/campaign/schemas.ts`):** one JSON-schema constant per kind plus `getDeliverableSchema(kind)`, a markdown renderer per kind, and bilingual pair checks. Current output shapes:
+- `ad`: `{variants[] (max 6): {angle, headlineSv, headlineEn (≤40), primaryTextSv, primaryTextEn (≤1500), cta, visualDirection}}`
+- `email`: `{subjectSv, subjectEn, previewText, bodySv, bodyEn, ctaSv, ctaEn, sendNotes}` (one email per deliverable)
+- `landing`: `{heroHeadlineSv/En, subheadlineSv/En, sections[] (max 6): {title, bodySv, bodyEn}, ctaSv/En}`
+- `video`: `{shots[]: {shotNumber, durationSec, scene, feeling, camera, lightAndColor, referenceRequired}}`
+
+**Hook (`src/hooks/useCampaigns.ts`):** `generatePackage, retryFailed, regenerateDeliverable(pkg, deliverable, instruction), undoDeliverableRevision, toggleChecklistTask, toggleDeliverableApprove, cancelOperation, removePackageById`. Updates are serialized per package through an update queue: **use that queue for every new mutation.**
+
+**Already working, keep and extend:**
+- Per-deliverable owner note then regenerate (`PackageView` calls `onRegenerateDeliverable(pkg, d, note)`), with revision history and undo.
+- Approve per deliverable; Approve is blocked while a deliverable has error-level lint issues unless "Approve anyway" records an override reason.
+- Chat can see the active package (`activePackage` in `orchestration/jennifer.ts`).
+- `router.ts` `detectCampaignIntent()` turns "we need more bookings" into a prefilled intake.
+- `exportPackage.ts`: `.ics`, handbook Markdown, `createZipBytes(files: {name, content: string}[])`, `buildCompletePackageZip`, `buildVideoPromptPack`.
+- CSP already allows `img-src 'self' data: blob:`.
+
+**Not present (to build):** structured plan/proposal step, multiple deliverables of the same kind with audience/format, any image support, image prompts, ad creative editor, HTML email, WordPress landing output, binary ZIP entries, campaign lineage, chat edits to deliverables.
+
+---
+
+## 3. Target experience (acceptance scenario)
+
+This scenario must work end to end at the end of Phase 6.
+
+1. **Owner:** "We need more bookings for the winter season."
+2. **Jennifer** (no model call needed for this step) shows a **Plan Card** in the chat: *"I can propose a winter campaign. Here's what I suggest:"*
+   - Campaign landing page (WordPress block) with hero, short video prompt, copy and a booking CTA
+   - 4 ad variants, each prepared for TikTok, Instagram and Facebook formats, with copy and an image slot
+   - 2 emails: one for past guests and warm inquiries, one for outreach (B2B or opted-in only)
+   - A publishing calendar with dates and times
+   - *Does this sound good?* [Looks good, generate] [Change the plan]
+3. **Owner:** "Yes, but I also want some short AI videos." Jennifer updates the Plan Card (adds an AI video prompts item) and says *"I'll write prompts you can paste into a video generator."* Plan Card changes are visible and editable (steppers and toggles), not hidden in prose.
+4. **Generate.** Progress per item; failures cost only that item (existing behavior).
+5. **Review.** The owner opens each part, can **comment** ("warmer, drop the sauna line"), regenerates, undoes, and **approves** each part.
+6. **Creatives.** For each ad variant the owner uploads or picks a photo, crops it per platform format, adjusts the text overlay, and downloads PNG/JPEG files at exact pixel sizes. The owner can also copy an **image prompt** to use in an external image tool.
+7. **Export package** (ZIP) with everything, organized by folder, with a manifest.
+8. **Follow-up.** The owner can say "make email 2 shorter" (edits that deliverable, with a confirm card), "continue this campaign" (revision of the same campaign), "new campaign" (fresh plan, reuses business profile and optionally learnings), or ask any question (normal chat).
+
+---
+
+## 4. Decisions already made and assumptions (confirm or change)
+
+**Decided:**
+- Site is WordPress. Landing output is a **standalone HTML block** (scoped CSS, no JS, no external resources) plus an optional **Gutenberg block markup** variant for editable text.
+- Images are **owner-uploaded**. The app may produce an **image prompt** for use outside the tool. The app does not call image-generation APIs.
+- The app provides **simple crop/resize and a simple text overlay editor** for ad creatives.
+
+**Assumptions (add a TODO and a settings field instead of hard-coding):**
+- A1. Booking URL: add `bookingUrl` to `BusinessProfile` (default `website`, editable). All CTAs link there.
+- A2. Ad copy language per creative: the owner picks SV or EN per creative (default = package language, or SV when bilingual).
+- A3. Scheduling times in the calendar are suggestions with timezone `Europe/Stockholm` stored explicitly.
+- A4. Output sizes (section 6, Phase 3) are common platform sizes. Keep them in one constants file so they are easy to update. Safe-zone percentages are approximate; label them so in the UI.
+
+---
+
+## 5. Cross-cutting requirements
+
+### 5.1 Honesty and brand
+- Every new generated text deliverable goes through `runStructuredJsonWithRepair` and `lintCampaignOutput`.
+- Text typed into an image overlay is linted with the same rules (`UNSUPPLIED_PRICE_OR_DISCOUNT`, `SUPERLATIVE`, `UNVERIFIED_CLAIM`, `WEATHER_GUARANTEE`, `INVENTED_DEADLINE`, `UNSUPPLIED_CAPACITY`, `PERSONAL_DETAIL`). Show issues inline in the editor; block "Download" on error-level issues unless the owner confirms with a reason (same pattern as Approve anyway).
+- Each uploaded image has a `source`: `owner_photo` | `ai_generated` | `stock`. For `ai_generated` and `stock`, show a persistent warning: *"Must not depict Hedetangen's real buildings or surroundings unless it matches your reference photos."* Record `source` in the export manifest.
+- Image prompts must follow the existing honesty rule: when no reference photo is selected, prompts describe **atmosphere only** (water, glass, texture, light) and never invent buildings, domes, decks, or props.
+
+### 5.2 Privacy and safety
+- Uploaded photos are re-encoded through a canvas on import, which removes EXIF metadata (including GPS). Say this in the UI.
+- Store images in IndexedDB as `Blob`s. Do not put image data in `localStorage`, chat messages, or model prompts. Never send image bytes to a model.
+- Escape all text when generating HTML (landing, email). Provide one `escapeHtml()` utility and test it.
+- Import/export must keep rejecting prototype-pollution keys (existing `validateSchema`). New types need schemas.
+
+### 5.3 Data and migrations
+- Bump `DB_VERSION` to 3 and add a store `assets` (keyPath `id`, index on `packageId`). The upgrade must be non-destructive and tested with a v2 fixture.
+- Add `'creative'` data to the package, not to the deliverable markdown, so regeneration of copy never destroys layouts (see 6.3).
+- Extend `CAMPAIGN_PACKAGE_SCHEMA` and `export-package.schema.json`; add `schemas/campaign-package.schema.json` and `schemas/business-profile.schema.json` (the audit lists these as missing).
+- Assets are **not** included in JSON workspace backups by default (size). Offer "Include images" with a size warning.
+
+---
+
+## 6. Phases
+
+### Phase 0: Hygiene (quick wins)
+1. Remove remaining hard-coded Hedetangen defaults from `orchestration/router.ts` (default offer, budget), `components/Wizard.tsx` (placeholder 1750), `orchestration/jennifer.ts` and `orchestration/context.ts` (regexes containing "visit sweden", "3000"), `orchestration/prompts.ts` (AuroraHut), `providers/mock.ts`, `constants.ts` `LS_KEYS`. Read them from `BusinessProfile` instead. Keep seeded defaults only in `data/business.json`.
+2. Add `bookingUrl?: string` and `timezone?: string` to `BusinessProfile`, its schema, editor, and seed (`https://hedetangen.com`, `Europe/Stockholm`).
+3. Vite `manualChunks`: split `react-vendor` and `lucide-react`. Target: no chunk over 500 kB.
+4. Delete stale `PROJECT_PROFILE.md` if present; make README product name match the code.
+
+**Done when:** grep for `Hedetangen|AuroraHut|1750|3000` in `src/` finds only `data/*`, tests, and comments; all checks pass.
+
+### Phase 1: Campaign Plan (the proposal step)
+**New types (`src/types.ts`):**
+```ts
+export type AdFormatId =
+  | 'tiktok_9x16' | 'ig_feed_4x5' | 'ig_square_1x1' | 'ig_story_9x16'
+  | 'fb_feed_4x5' | 'fb_link_1_91x1';
+
+export type EmailAudience = 'past_guests' | 'warm_inquiries' | 'b2b_partners' | 'opted_in_list';
+
+export interface DeliverableSpec {
+  id: string;                         // stable id for the plan item
+  kind: CampaignDeliverableKind | 'image_prompts';
+  enabled: boolean;
+  count?: number;                     // e.g. ad variants 3-4, video shots 3-5
+  audience?: EmailAudience;           // for email specs
+  formats?: AdFormatId[];             // for ad specs
+  note?: string;                      // owner's wish, passed into the prompt
+}
+
+export interface CampaignPlan {
+  id: string;
+  title: string;                      // e.g. "Winter bookings"
+  summary: string;                    // 1-2 sentences, shown on the card
+  specs: DeliverableSpec[];
+  publishWindow: { startDate: string; endDate: string; timezone: string };
+  status: 'proposed' | 'confirmed' | 'generating' | 'done';
+  createdAt: string;
+}
+```
+Add `specs?: DeliverableSpec[]` to `CampaignIntake` (keep `deliverables` for backward compatibility; derive it from `specs`).
+
+**New code:**
+- `src/campaign/plan.ts`: `buildDefaultWinterPlan(businessProfile, today): CampaignPlan` (deterministic, no model call). Default specs: landing (1), ad (4 variants, formats tiktok_9x16, ig_feed_4x5, ig_story_9x16, fb_link_1_91x1), email (audience `past_guests`), email (audience `b2b_partners`), calendar (1), video (3 shots). `applyPlanEdit(plan, command)` for structured edits. `planToIntake(plan, businessProfile): CampaignIntake`.
+- `src/campaign/planIntent.ts`: deterministic parser for follow-up replies, SV and EN: "yes/ja/looks good" → confirm; "also add videos / lägg till video" → enable video spec; "no emails", "only 3 ads", etc. Unknown text falls back to a normal chat turn that is told the current plan (include `plan.summary` and spec list in the system context) and may suggest an edit but **never changes the plan itself**.
+- `src/components/PlanCard.tsx`: rendered inside the chat as a special message. Each spec row has a toggle and (where relevant) a stepper or format chips. Buttons: **Looks good, generate** and **Change the plan** (focuses the editable rows). Large touch targets, accessible labels.
+- Extend `detectCampaignIntent` to return a `CampaignPlan` proposal in addition to `prefill`. `App.tsx` shows the Plan Card instead of jumping straight to the wizard. Keep the wizard reachable via "Advanced options".
+- Persist the plan in the `packages` store as part of the package, plus a chat message with `kind: 'plan'` referencing `plan.id`, so reloads keep the card.
+
+**Engine changes:**
+- `generateCampaignPackage` iterates `intake.specs` (not just kinds). Two specs of the same kind produce two deliverables with distinct ids and titles (e.g. "Email: past guests" and "Email: outreach").
+- `buildDeliverableUserPrompt` receives the spec (`count`, `audience`, `formats`, `note`) and states them as hard requirements.
+- Ad schema: `variants` must have `minItems: spec.count`, and each variant gains `formatNotes?: Partial<Record<AdFormatId, string>>` (optional per-format text trimming notes). Add `maxItems` from spec.
+- Email schema gains `audience: EmailAudience` (required), copied into the markdown and ZIP names.
+- Concurrency and retry behavior stay as they are.
+
+**Tests:** `plan.test.ts` (defaults, edits, SV and EN parser phrases, `planToIntake` round trip), an engine test using the mock provider asserting two emails with different audiences and 4 ad variants, and a regression test that old packages without `specs` still load.
+
+**Done when:** scenario steps 1 to 4 in section 3 work in Demo Mode, including "also add videos".
+
+### Phase 2: Review and comments (extend what exists)
+1. `CampaignDeliverable` gains `comments?: { id, text, createdAt, resolved?: boolean, author: 'owner' }[]`.
+2. In `PackageView`, add a **Comment** field per deliverable. "Regenerate with this comment" calls the existing `regenerateDeliverable(pkg, d, comment)`, marks that comment resolved, and keeps the revision in `history` (already supported). Show the comment thread under the part.
+3. Status becomes `'draft' | 'changes_requested' | 'approved'`. A new comment moves `approved` back to `changes_requested` (and says so).
+4. Add a package-level **review bar**: "3 of 8 approved", and **Export** offers "Export approved only" and "Export all (marks unapproved as draft in the manifest)".
+5. Keep the lint gate on approval exactly as it is.
+
+**Tests:** comment add/resolve, status transitions, queue serialization when commenting during a regeneration, export filtering.
+
+**Done when:** scenario step 5 works.
+
+### Phase 3: Images and ad creatives
+**3.1 Assets**
+- IDB store `assets` (DB v3). Record:
+```ts
+export interface ImageAsset {
+  id: string;
+  packageId?: string;               // undefined = shared owner library
+  name: string;
+  source: 'owner_photo' | 'ai_generated' | 'stock';
+  mime: 'image/jpeg' | 'image/png';
+  width: number; height: number;
+  blob: Blob;
+  altText?: string;
+  createdAt: string;
+}
+```
+- `src/media/importImage.ts`: accepts `File`, decodes with `createImageBitmap(file, { imageOrientation: 'from-image' })`, downscales so the longest side ≤ 3000 px, re-encodes via canvas to JPEG (quality 0.9) or PNG when transparency is needed, rejects files over 15 MB and non-images, returns an `ImageAsset`. Test the pure sizing math separately from the DOM parts.
+- `src/components/AssetLibrary.tsx`: grid of thumbnails (use `URL.createObjectURL`, revoke on unmount), upload (`<input type="file" accept="image/*" multiple>`), set `source`, alt text, delete (with confirm). Reachable from the package view and from the creative editor.
+
+**3.2 Formats (single source of truth, `src/media/formats.ts`)**
+```ts
+export const AD_FORMATS: Record<AdFormatId, { label: string; width: number; height: number;
+  safeZone?: { topPct: number; bottomPct: number; sidePct: number }; note?: string }> = {
+  tiktok_9x16:   { label: 'TikTok 9:16',           width: 1080, height: 1920, safeZone: { topPct: 12, bottomPct: 20, sidePct: 6 } },
+  ig_story_9x16: { label: 'Instagram Story/Reel 9:16', width: 1080, height: 1920, safeZone: { topPct: 12, bottomPct: 14, sidePct: 6 } },
+  ig_feed_4x5:   { label: 'Instagram Feed 4:5',    width: 1080, height: 1350 },
+  ig_square_1x1: { label: 'Instagram Square 1:1',  width: 1080, height: 1080 },
+  fb_feed_4x5:   { label: 'Facebook Feed 4:5',     width: 1080, height: 1350 },
+  fb_link_1_91x1:{ label: 'Facebook Link 1.91:1',  width: 1200, height: 628 },
+};
+```
+Safe-zone numbers are approximate; the UI labels them "approximate, check the platform's current guidance". Put a code comment saying these values must be re-verified against current platform documentation before release.
+
+**3.3 Creative model (stored on the package, not inside deliverable text)**
+```ts
+export interface TextLayer {
+  id: string;
+  text: string;
+  lang: 'sv' | 'en';
+  source?: { variantIndex: number; field: 'headline' | 'cta' | 'primary' | 'custom' };
+  fontFamily: 'sans' | 'serif' | 'display';   // mapped to safe font stacks, see below
+  fontSize: number;       // px at output size
+  fontWeight: 400 | 600 | 700;
+  color: string;          // #RRGGBB
+  align: 'left' | 'center' | 'right';
+  x: number; y: number;   // normalized 0..1 anchor (top-left of text box)
+  maxWidth: number;       // normalized 0..1
+  shadow?: boolean;
+  backgroundScrim?: { color: string; opacity: number };  // 0..1 for legibility
+}
+export interface CreativeSpec {
+  id: string;
+  packageId: string;
+  adDeliverableId: string;
+  variantIndex: number;
+  format: AdFormatId;
+  assetId?: string;
+  crop: { x: number; y: number; w: number; h: number };  // normalized to the source image
+  textLayers: TextLayer[];
+  overlayScrimOpacity?: number;
+  lintIssues: HonestyLintIssue[];
+  updatedAt: string;
+}
+```
+Add `creatives?: CreativeSpec[]` to `CampaignPackage` (schema update).
+
+Fonts: three families only, no new network requests. Use system stacks (`sans`: `system-ui, "Segoe UI", Roboto, Arial, sans-serif`; `serif`: `Georgia, "Times New Roman", serif`; `display`: the app's existing UI display font if it is already self-hosted or loaded by the current Google Fonts link, otherwise fall back to serif). Before drawing, `await document.fonts.load(...)` for the chosen font so canvas rendering matches the preview.
+
+**3.4 Creative editor (`src/components/CreativeEditor.tsx` + `src/media/renderCreative.ts`)**
+- `renderCreative(spec, asset, format, options): Promise<Blob>`: pure Canvas 2D function. Draw cropped image with `drawImage(bitmap, sx, sy, sw, sh, 0, 0, W, H)`; draw scrim; draw text layers with word wrap (`measureText`), alignment, shadow. Export `canvas.toBlob(type, quality)` at the **exact** format pixel size. Same function is used for the on-screen preview (scaled with CSS) and for export so they always match.
+- UI at 375 px: top = live preview in the selected format; below it, tabs **Photo | Text | Check**.
+  - *Photo:* choose or upload asset; crop locked to the format's aspect ratio; drag to pan, pinch or slider to zoom; "Reset crop"; "Fit / Fill" toggle.
+  - *Text:* list of layers; add layer; per layer: text (prefill from the ad variant headline or CTA in the chosen language), font family, size slider, weight, color picker plus 6 swatches from Brand DNA colors, align, scrim toggle and opacity, shadow toggle. Position by dragging on the preview (pointer events, works with touch) with keyboard nudge buttons as the accessible alternative.
+  - *Check:* safe-zone overlay toggle; lint issues for all text layers; "Download this size" and "Download all sizes for this variant" (ZIP). Disabled on error-level lint issues unless confirmed with a reason.
+- Variant to formats: opening an ad variant lists the formats from the ad spec. Changing the language or copy in the ad deliverable updates `source`-linked text layers only if the owner clicks "Refresh text from ad copy" (never automatically, so manual tweaks are not lost).
+- Undo/redo (simple stack of the last 20 `CreativeSpec` states) in memory.
+
+**3.5 Image prompts (for external image tools)**
+- New deliverable kind `'image_prompts'` (add to `CampaignDeliverableKind`, schema, titles, markdown renderer, lint mapping).
+```ts
+interface ImagePromptItem {
+  purpose: 'ad' | 'email_header' | 'landing_hero' | 'other';
+  forVariantIndex?: number;
+  aspect: AdFormatId | '16:9' | '1:1';
+  promptEn: string;            // main prompt, English works best for most image models
+  promptSv?: string;
+  negativePromptEn?: string;
+  referenceRequired: boolean;  // true if the image would show the real place
+  honestyNote: string;         // why it is safe to use, or what to check
+}
+```
+- Generation rules in the prompt: atmosphere only when `referenceRequired` is false; if the owner has an uploaded `owner_photo` and wants an edit or extension, say "use your reference photo as image input in your tool" instead of describing the building.
+- UI: in each ad variant and in the landing section, a **Copy image prompt** button next to the photo slot (uses the matching `ImagePromptItem`; if none exists, offers "Generate image prompts" for the package). A copy action never sends anything anywhere.
+
+**Tests:** `formats.test.ts` (sizes unique and positive), `importImage` sizing math, `renderCreative` text wrapping logic (extract wrapping into a pure function and test with a fake `measureText`), crop clamping, lint over text layers, IDB migration v2 to v3, schema validation of `creatives` and `image_prompts`.
+
+**Done when:** scenario step 6 works on a phone-sized viewport, and a downloaded 1080x1920 file has exactly those pixel dimensions.
+
+### Phase 4: Emails
+- Each email deliverable renders to three outputs from the same structured data (`src/campaign/renderEmail.ts`):
+  1. **HTML email:** single column, max width 600 px, table-based layout with inline styles only, no JS, a hero image slot as `<img src="{{HERO_IMAGE_URL}}" alt="...">`, a bulletproof CTA button linking to `bookingUrl`, and a footer with `{{BUSINESS_NAME_AND_ADDRESS}}` and `{{UNSUBSCRIBE_URL}}` placeholders.
+  2. **Plain text** version.
+  3. **Copy block** (subject, preview text, body) for pasting into a mail tool.
+- Bilingual: render an SV file and an EN file; the owner picks which to use.
+- Images are **not** embedded in the HTML. The export includes the image file (from the Creative editor or a chosen asset) and the HTML references the placeholder. The UI explains: "Upload the image to your mail tool or WordPress media library and replace `{{HERO_IMAGE_URL}}`."
+- **Consent and audience safeguards:**
+  - Audience `b2b_partners` and `opted_in_list` show a short note.
+  - A UI warning appears on any email spec meant to reach people who have not opted in: *"Sending marketing email to private individuals without their prior consent is generally not allowed in Sweden and the EU. Use this only for businesses, partners, or people who agreed to hear from you. Please confirm the rules with a qualified adviser. This is not legal advice."* This text lives in `strings.ts`. Do not claim legal certainty in the UI.
+  - Block export of an `outreach`-style email (audience `b2b_partners`) until the owner ticks "I will only send this to businesses or people who agreed to receive it", and record that in the manifest.
+- Subject length checks reuse the schema (≤60). Add a preview-text check.
+
+**Tests:** HTML escaping, placeholders present, no `<script>`, no external URLs except `bookingUrl`, SV and EN variants, snapshot of the rendered structure.
+
+### Phase 5: Landing page for WordPress
+New `src/campaign/renderLanding.ts`:
+```ts
+export interface LandingRenderOptions {
+  lang: 'sv' | 'en';
+  mode: 'html_block' | 'gutenberg_blocks';
+  images: { hero?: { src: string; alt: string }; sections?: Record<number, { src: string; alt: string }> };
+  bookingUrl: string;
+  embedImages: 'placeholders' | 'base64';
+}
+export function renderLandingHtml(data: LandingDeliverableData, profile: BusinessProfile, opts: LandingRenderOptions): string;
+```
+**Mode `html_block` (default):** one self-contained fragment for WordPress's **Custom HTML** block.
+- No `<html>`, `<head>`, or `<body>`. One root `<div class="ht-landing">`.
+- A single `<style>` block placed first, **every selector prefixed with `.ht-landing`** so theme CSS and our CSS do not collide. Mobile-first responsive CSS, `clamp()` for type, CSS variables defined on `.ht-landing` taken from Brand DNA colors. Include a `prefers-color-scheme` guard only if it cannot clash with the theme (prefer fixed light colors).
+- No JavaScript, no external fonts, no external images. Images are `{{HERO_IMAGE_URL}}`-style placeholders by default; `base64` is optional and shows a size warning above 300 kB.
+- No blank lines inside the markup and no `<p>` wrapping tricks, because WordPress's `wpautop` can insert stray `<p>` and `<br>`. Minify whitespace between tags. Test that output contains no `\n\n`.
+- Sections: hero (headline, subheadline, CTA button), short video slot (a labeled placeholder: "Add your video here" with instructions; do not embed or link generated video automatically), benefit sections from `sections[]`, repeated CTA, small honest-booking line using only supplied facts (capacity, price anchor if supplied).
+- CTA is an `<a class="ht-btn" href="{bookingUrl}">`.
+- Accessibility: one `<h1>`, semantic headings, sufficient color contrast (assert contrast ≥ 4.5 for text colors in a unit test), `alt` required for images.
+- All text escaped via `escapeHtml()`.
+
+**Mode `gutenberg_blocks`:** the same content as block markup (`<!-- wp:heading -->…<!-- /wp:heading -->`, `wp:paragraph`, `wp:buttons`, `wp:image`, `wp:group`) so editors can edit text in WordPress. No custom CSS, so it inherits the theme.
+
+**UI (`LandingExport.tsx`):** language toggle, mode toggle, live **preview in a sandboxed iframe** (`srcdoc`, `sandbox=""`) at mobile and desktop widths, **Copy** button and **Download .html**. Short instructions: "In WordPress: add a *Custom HTML* block and paste. If styles disappear, your role may not be allowed to use unfiltered HTML. Ask an administrator, or use the editable block version." If the CSP blocks `srcdoc` iframes, add `frame-src 'self' about: blob:` narrowly in the CSP and test it; do not loosen anything else.
+
+**Tests:** escaping, selector scoping (regex asserts every CSS rule starts with `.ht-landing`), no `<script>`, no external URLs except `bookingUrl`, both modes, bilingual, placeholder replacement, no double newlines.
+
+**Done when:** pasting the output into a WordPress Custom HTML block (manual check by the owner) renders correctly on mobile and desktop.
+
+### Phase 6: Export, follow-ups, lineage
+
+**6.1 Binary-capable ZIP.** Change `createZipBytes` to accept `{ name: string; content: string | Uint8Array }[]` (keep STORE method, compute CRC over bytes). Add unit tests with a known CRC vector and a round-trip unzip using a test-only reader. Extend `buildCompletePackageZip` to be async (reads blobs).
+
+**6.2 ZIP layout**
+```
+README.md                       how to use this package, what to do first
+manifest.json                   approvals, lint summary, override reasons, asset provenance, versions
+plan.md                         the confirmed Campaign Plan
+strategy.md
+publishing-calendar.ics
+publishing-calendar.md
+landing/landing-sv.html         Custom HTML block
+landing/landing-en.html
+landing/landing-blocks-sv.txt   Gutenberg markup
+landing/landing-blocks-en.txt
+ads/copy.md
+ads/<variant>_<format>.png|jpg  rendered creatives (only if created)
+emails/<audience>_sv.html|txt   and _en
+video/prompts.md                shots, one file per shot, copy-ready
+images/prompts.md               image prompts, copy-ready
+images/originals/               owner photos used (only if "Include images" is ticked)
+```
+Items not approved are included only when the owner chose "Export all", and are marked `DRAFT` in the manifest and in a `UNAPPROVED.md` file.
+
+**6.3 Follow-ups**
+- Add to `CampaignPackage`: `parentPackageId?: string; revisionOf?: number; relation?: 'revision' | 'new_related'`.
+- Chat intent detection (extend `router.ts`, deterministic, SV and EN):
+  - *Edit a part:* "make email 2 shorter", "change the headline on ad 3". Resolve the target deliverable by kind plus index or audience. Run `generateSingleDeliverableModule` with the instruction and show a **confirm card with before and after**; only on "Apply" write via `updatePackage` and push to `history`.
+  - *Continue campaign:* "extend the campaign into January" creates a revision package (`relation: 'revision'`) copying intake, strategy and approved deliverables, then opens a Plan Card for what to add.
+  - *New campaign:* creates a fresh Plan Card, pre-filled from the business profile and optionally "reuse tone and offer from <package>".
+  - Anything else: normal chat. Jennifer's chat context already includes `activePackage`; include approved deliverable summaries (trimmed) so answers are specific.
+- Package list shows lineage ("Winter bookings, v2").
+
+**Tests:** edit-target resolver (including ambiguity: ask which one), confirm-before-apply, lineage persistence, ZIP binary round trip, manifest content.
+
+**Done when:** all of scenario steps 7 and 8 work.
+
+### Phase 7: Quality and release
+1. Extend `scripts/eval.ts` golden scenario to the new plan (landing, 4 ads, 2 emails, video, calendar, image prompts). Record first-pass validity, repairs, lint counts, tokens, and time. Commit a **live-provider scorecard** for at least one free Groq model and one OpenRouter model (`docs/EVAL_SCORECARD.md`), and add the recommended models to `data/model-metadata.ts`.
+2. Add Playwright smoke tests (optional dev dependency, CI job): Demo Mode flow at 375 px: request → plan → generate → comment → approve → creative editor download → export ZIP exists.
+3. Optional: installable PWA (`manifest.webmanifest`, icons, minimal service worker caching the app shell only). Never cache API calls. Reference: the `pocketagency` repo has a working PWA setup.
+4. Update `README.md`, `docs/TECHNICAL_GUIDE.md`, `docs/AUDIT_REPORT.md`, `docs/CI_WORKFLOW.md`. Mark pre-build specs in `docs/` as historical.
+5. Accessibility pass: keyboard path through Plan Card, Creative editor, and export; visible focus; labels; color contrast.
+
+---
+
+## 7. Open questions Gemini must ask the owner (via the developer) before building the related phase
+
+- Phase 3: Should creatives support multiple photos per ad (collage), or one photo only in v1? (Assume one.)
+- Phase 3: Is a logo file available for an optional logo overlay? (Assume no logo layer in v1; add a field later.)
+- Phase 5: Does the WordPress site's active theme use a page builder (Elementor, Divi)? A Custom HTML block works in all, but the Gutenberg block variant may not.
+- Phase 4: Which tool sends the emails (Mailchimp, WordPress plugin, plain email)? This decides the HTML constraints.
+- General: Are ad copy character limits per platform required? (Assume headline ≤40 as now; add per-platform limits later.)
+
+## 8. Definition of done for the whole brief
+
+- The acceptance scenario in section 3 passes manually in Demo Mode and with one live free-tier model.
+- All automated checks pass; no new network origins in the CSP beyond a narrowly scoped iframe allowance if needed.
+- The honesty lint covers all text that appears on images, in emails and in the landing page.
+- The exported ZIP can be handed to the owners, who can publish without any developer help.

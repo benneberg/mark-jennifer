@@ -4,6 +4,8 @@
   "location": "Värmland, Sweden",
   "tagline": "Unlock Your Senses",
   "website": "https://hedetangen.com",
+  "bookingUrl": "https://hedetangen.com",
+  "timezone": "Europe/Stockholm",
   "accommodation": "Floating AuroraHut on a private island",
   "unitCapacityGuests": 2,
   "defaultRatePerPersonNightSek": 1750,

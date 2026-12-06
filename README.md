@@ -1,15 +1,15 @@
-# Hedetangen AI Marketing Studio (Mark & Jennifer)
+# Mark & Jennifer AI Marketing Studio
 
 [![Validate, Build, and Deploy to GitHub Pages](https://github.com/benneberg/mark-jennifer/actions/workflows/deploy.yml/badge.svg)](https://github.com/benneberg/mark-jennifer/actions/workflows/deploy.yml)
 [![GitHub Pages](https://img.shields.io/badge/demo-GitHub%20Pages-2ea44f?logo=githubpages&logoColor=white)](https://benneberg.github.io/mark-jennifer/)
-[![Unit Tests](https://img.shields.io/badge/tests-65%20passing-brightgreen)](#quality-gates--eval)
+[![Unit Tests](https://img.shields.io/badge/tests-66%20passing-brightgreen)](#quality-gates--eval)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](package.json)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=000)](package.json)
 [![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)](vite.config.ts)
 [![Bun](https://img.shields.io/badge/Bun-frozen--lockfile-000000?logo=bun&logoColor=white)](bun.lock)
 [![Architecture](https://img.shields.io/badge/architecture-Client--Only%20BYOK-C96F3B)](SECURITY.md)
 
-A client-side, mobile-first AI marketing workspace built for **Hedetangen** (with an editable **Business Profile** for small and medium hospitality/experience businesses) — a family-run eco-tourism sanctuary in Värmland, Sweden offering off-grid stays in a floating AuroraHut on a private island, paired with wood-fired sauna and ice-bath experiences.
+A client-side, mobile-first AI marketing workspace built for small and medium hospitality and experience businesses (seeded by default with an example profile for **Hedetangen**, a family-run eco-tourism sanctuary in Värmland, Sweden, and fully editable via **Business Profile**).
 
 All persistence, orchestration, schema validation, Honesty Lint rules, and Brand DNA enforcement run directly in your browser with zero backend servers and zero telemetry.
 
@@ -25,7 +25,7 @@ Live deployment: **<https://benneberg.github.io/mark-jennifer/>**
   - **Direct Mode (default, 1 AI call)**: Streaming response applying specialist disciplines inline for speed and free-tier efficiency.
   - **Team Mode (3–5 calls, and always used in Demo Mode)**: Planner → sequential specialist execution (`Copywriter`, `Marketing Strategist`, `Social Media Strategist`, `Business & Pricing Analyst`, `Visual Director`, `Researcher`) → streaming synthesis.
 - **Immutable Brand DNA & Honesty Lint v2**: Every turn and deliverable inherits the locked **Honesty Rule** (never invent buildings/structures without a reference photo; keep snow/ice/aurora conditional; no unapproved discounts or personal/medical copy hooks) plus deterministic post-generation linting (`src/campaign/honestyLint.ts`).
-- **Editable Business Profile & Expert CRUD**: Customize company facts, capacity, pricing anchor, offerings, verified press, and brand voice in IndexedDB (`meta.businessProfile`), and create/edit/toggle specialist prompts.
+- **Editable Business Profile & Expert CRUD**: Customize company facts, `bookingUrl`, `timezone`, capacity, pricing anchor, offerings, verified press, and brand voice in IndexedDB (`meta.businessProfile`), and create/edit/toggle specialist prompts.
 - **Bring Your Own Key (BYOK) + Local Encryption + Demo Mode**: Supports **Groq**, **OpenRouter** (free models highlighted), **OpenAI**, and an offline **Demo Mode**. Keys are validated prior to persistence and stored AES-GCM 256 encrypted in IndexedDB with a non-extractable `CryptoKey` (or held in session memory only).
 - **Content Library & Full Studio Portability**: Save, tag, filter, search, and copy artifacts; export or import atomic, schema-validated JSON backups (API keys are never exported).
 
@@ -53,9 +53,10 @@ Live deployment: **<https://benneberg.github.io/mark-jennifer/>**
 │   ├── AUDIT_REPORT.md            # Security, observability, reliability & feature-gap audit
 │   ├── CI_WORKFLOW.md             # CI/CD stage breakdown & local parity commands
 │   └── ...                        # Historical pre-build specs (PRD, ARCHITECTURE, SCHEMAS, PROMPTS, UI_SPEC)
+├── TODO.md                        # Implementation roadmap, audit backlog & web research architecture notes
 ├── schemas/                       # Published JSON Schema definitions
 ├── scripts/eval.ts                # Offline (--mock) & live Campaign Engine benchmark harness
-├── tests/                         # 8 node:test suites (65 unit tests via tsx + fake-indexeddb)
+├── tests/                         # 8 node:test suites (unit tests via tsx + fake-indexeddb)
 └── src/
     ├── App.tsx                    # Root shell: workspace views, panels, shortcuts, crash boundary
     ├── constants.ts               # DB_VERSION = 2, limits, timeouts, localStorage keys
@@ -95,7 +96,7 @@ Open `http://localhost:3000`.
 ```bash
 bun audit                       # Dependency security audit (0 advisories)
 npm run typecheck               # Strict TypeScript check (tsc --noEmit)
-npm test                        # 65 unit tests across 8 suites (tsx --test)
+npm test                        # 66 unit tests across 8 suites (tsx --test)
 npm run eval -- --mock          # Offline golden winter campaign eval (5/5 first-pass)
 VITE_BASE_PATH=/mark-jennifer/ npm run build   # Production build + CSP <meta> injection
 ```
@@ -138,5 +139,6 @@ Append `?debug=1` to the URL or tap the version label in **Settings → About** 
 - **[Technical Guide](docs/TECHNICAL_GUIDE.md)** — Detailed codebase architecture, IDB v2 schema, security internals, and extension points.
 - **[Engineering, Security, Observability & Reliability Audit](docs/AUDIT_REPORT.md)** — Honest assessment of implemented vs. deferred features, fixes applied, and improvement roadmap.
 - **[CI/CD Workflow](docs/CI_WORKFLOW.md)** — GitHub Actions pipeline stages and Pages deployment.
+- **[Implementation Roadmap & Backlog](TODO.md)** — Phased implementation plan, Tavily/Firecrawl research architecture notes, and remaining audit gaps.
 - **[Security Policy](SECURITY.md)** — Threat model, accepted client-only limitations, and responsible disclosure.
 - **[Golden Path Test Case](tests/TEST_CASE.md)** — Manual 5-turn hospitality benchmark criteria.
