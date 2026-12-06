@@ -195,7 +195,7 @@ export const EMAIL_JSON_SCHEMA: JsonSchemaNode = {
     },
     subjectSv: { type: 'string', minLength: 4, maxLength: 60 },
     subjectEn: { type: 'string', minLength: 4, maxLength: 60 },
-    previewText: { type: 'string', minLength: 2, maxLength: 240 },
+    previewText: { type: 'string', minLength: 2, maxLength: 160 },
     bodySv: { type: 'string', minLength: 20, maxLength: 4000 },
     bodyEn: { type: 'string', minLength: 20, maxLength: 4000 },
     ctaSv: { type: 'string', minLength: 2, maxLength: 200 },

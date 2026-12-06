@@ -122,6 +122,16 @@ export function applyRegenerationWithCommentResolution(
     ? 'changes_requested'
     : 'draft';
 
+  const preserveOutreachConsent =
+    prevDeliv?.outreachConfirmed && prevDeliv.audience === regenerated.audience
+      ? {
+          outreachConfirmed: true,
+          ...(prevDeliv.outreachConfirmedAt
+            ? { outreachConfirmedAt: prevDeliv.outreachConfirmedAt }
+            : {}),
+        }
+      : {};
+
   return {
     ...regenerated,
     id: prevDeliv?.id ?? regenerated.id,
@@ -130,6 +140,7 @@ export function applyRegenerationWithCommentResolution(
     title: prevDeliv?.title ?? regenerated.title,
     status: nextStatus,
     overrideReason: undefined,
+    ...preserveOutreachConsent,
     ...(mergedComments.length > 0 ? { comments: mergedComments } : {}),
     history: nextHistory,
   };

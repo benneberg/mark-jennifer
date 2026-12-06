@@ -785,6 +785,25 @@ export function useCampaigns({
     [pushToast, updatePackage]
   );
 
+  const toggleOutreachConfirmed = useCallback(
+    async (pkgId: string, deliverableId: string, confirmed: boolean) => {
+      await updatePackage(pkgId, (freshPkg) => ({
+        ...freshPkg,
+        deliverables: freshPkg.deliverables.map((d) =>
+          d.id === deliverableId
+            ? {
+                ...d,
+                outreachConfirmed: confirmed,
+                outreachConfirmedAt: confirmed ? nowIso() : undefined,
+              }
+            : d
+        ),
+        updatedAt: nowIso(),
+      }));
+    },
+    [updatePackage]
+  );
+
   const removePackageById = useCallback(
     async (id: string) => {
       await deletePackage(id);
@@ -1033,6 +1052,7 @@ export function useCampaigns({
     toggleCommentResolved,
     toggleChecklistTask,
     toggleDeliverableApprove,
+    toggleOutreachConfirmed,
     removePackageById,
     uploadAssets,
     updateAsset,

@@ -381,6 +381,8 @@ export interface CampaignDeliverable {
   error?: { code: string; message: string };
   attempts?: number;
   overrideReason?: string;
+  outreachConfirmed?: boolean;
+  outreachConfirmedAt?: string;
   history?: CampaignDeliverableRevision[];
   createdAt: string;
 }

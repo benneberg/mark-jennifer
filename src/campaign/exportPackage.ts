@@ -5,7 +5,17 @@ import type {
   CampaignDeliverable,
   CampaignPackage,
 } from '../types';
-import { formatStrategyMarkdown, type VideoShotItem } from './schemas';
+import {
+  formatStrategyMarkdown,
+  type EmailDeliverableData,
+  type VideoShotItem,
+} from './schemas';
+import {
+  getUnconfirmedOutreachEmails,
+  renderPlainEmail,
+  requiresOutreachConsentConfirmation,
+  resolveEmailAudience,
+} from './renderEmail';
 import {
   computeReviewCounts,
   filterDeliverablesForExport,
@@ -304,6 +314,7 @@ export function createZipBytes(
 
 export interface BuildCompletePackageZipOptions {
   scope?: PackageExportScope;
+  enforceOutreachConsent?: boolean;
 }
 
 function deliverableExportPath(d: CampaignDeliverable, idx: number): string {
@@ -322,6 +333,13 @@ export function buildCompletePackageZip(
 ): { filename: string; bytes: Uint8Array } {
   const scope: PackageExportScope = options?.scope ?? 'all';
   const includedDeliverables = filterDeliverablesForExport(pkg.deliverables, scope);
+  const unconfirmedOutreach = getUnconfirmedOutreachEmails(includedDeliverables);
+  if (options?.enforceOutreachConsent && unconfirmedOutreach.length > 0) {
+    throw new Error(
+      `Confirm outreach consent on "${unconfirmedOutreach[0].title}" before exporting.`
+    );
+  }
+
   const scopedPkg: CampaignPackage = {
     ...pkg,
     deliverables: includedDeliverables,
@@ -339,6 +357,58 @@ export function buildCompletePackageZip(
   const reviewCounts = computeReviewCounts(pkg.deliverables);
   const unapprovedIncluded = includedDeliverables.filter((d) => d.status !== 'approved');
 
+  const emailProfileFallback = {
+    businessName: businessProfile?.businessName ?? 'Studio',
+    location: businessProfile?.location ?? '',
+    bookingUrl: businessProfile?.bookingUrl,
+    website: businessProfile?.website ?? '',
+  };
+
+  const emailPlainFiles: Array<{ name: string; content: string }> = [];
+  const emailFilesByDeliverableId = new Map<string, string[]>();
+  const usedEmailPaths = new Set<string>();
+
+  for (const d of includedDeliverables) {
+    if (d.kind !== 'email' || !d.structured || typeof d.structured !== 'object') continue;
+    const raw = d.structured as Partial<EmailDeliverableData>;
+    if (!raw.subjectSv || !raw.subjectEn || !raw.bodySv || !raw.bodyEn) continue;
+
+    const aud = resolveEmailAudience(raw, d.audience);
+    const completeData: EmailDeliverableData = {
+      audience: aud,
+      subjectSv: raw.subjectSv,
+      subjectEn: raw.subjectEn,
+      previewText: raw.previewText ?? '',
+      bodySv: raw.bodySv,
+      bodyEn: raw.bodyEn,
+      ctaSv: raw.ctaSv ?? '',
+      ctaEn: raw.ctaEn ?? '',
+      sendNotes: raw.sendNotes ?? '',
+    };
+
+    let svPath = `emails/${aud}_sv.txt`;
+    let enPath = `emails/${aud}_en.txt`;
+    if (usedEmailPaths.has(svPath) || usedEmailPaths.has(enPath)) {
+      const uniqueTag = d.id.replace(/[^a-z0-9]/gi, '').slice(0, 4) || String(emailPlainFiles.length + 1);
+      svPath = `emails/${aud}_${uniqueTag}_sv.txt`;
+      enPath = `emails/${aud}_${uniqueTag}_en.txt`;
+    }
+    usedEmailPaths.add(svPath);
+    usedEmailPaths.add(enPath);
+
+    emailPlainFiles.push(
+      {
+        name: svPath,
+        content: renderPlainEmail(completeData, emailProfileFallback, { lang: 'sv' }),
+      },
+      {
+        name: enPath,
+        content: renderPlainEmail(completeData, emailProfileFallback, { lang: 'en' }),
+      }
+    );
+    emailFilesByDeliverableId.set(d.id, [svPath, enPath]);
+  }
+
   const manifest = {
     schemaVersion: 1,
     exportedAt: new Date().toISOString(),
@@ -354,21 +424,34 @@ export function buildCompletePackageZip(
     },
     includedCount: includedDeliverables.length,
     unapprovedIncludedCount: unapprovedIncluded.length,
+    outreachConsentPendingCount: unconfirmedOutreach.length,
     lintSummary: pkg.lintSummary,
-    deliverables: includedDeliverables.map((d, idx) => ({
-      id: d.id,
-      ...(d.specId ? { specId: d.specId } : {}),
-      kind: d.kind,
-      title: d.title,
-      ...(d.audience ? { audience: d.audience } : {}),
-      file: deliverableExportPath(d, idx),
-      status: d.status,
-      draft: d.status !== 'approved',
-      reviewState: d.status === 'approved' ? 'approved' : 'DRAFT',
-      ...(d.overrideReason ? { overrideReason: d.overrideReason } : {}),
-      commentCount: d.comments?.length ?? 0,
-      unresolvedCommentCount: (d.comments ?? []).filter((c) => !c.resolved).length,
-    })),
+    deliverables: includedDeliverables.map((d, idx) => {
+      const emailFiles = emailFilesByDeliverableId.get(d.id);
+      const needsConsent = requiresOutreachConsentConfirmation(d);
+      return {
+        id: d.id,
+        ...(d.specId ? { specId: d.specId } : {}),
+        kind: d.kind,
+        title: d.title,
+        ...(d.audience ? { audience: d.audience } : {}),
+        file: deliverableExportPath(d, idx),
+        ...(emailFiles?.length ? { emailFiles } : {}),
+        status: d.status,
+        draft: d.status !== 'approved',
+        reviewState: d.status === 'approved' ? 'approved' : 'DRAFT',
+        ...(d.overrideReason ? { overrideReason: d.overrideReason } : {}),
+        ...(needsConsent
+          ? {
+              outreachConsentRequired: true,
+              outreachConfirmed: Boolean(d.outreachConfirmed),
+              ...(d.outreachConfirmedAt ? { outreachConfirmedAt: d.outreachConfirmedAt } : {}),
+            }
+          : {}),
+        commentCount: d.comments?.length ?? 0,
+        unresolvedCommentCount: (d.comments ?? []).filter((c) => !c.resolved).length,
+      };
+    }),
   };
 
   const files: Array<{ name: string; content: string }> = [
@@ -389,6 +472,9 @@ export function buildCompletePackageZip(
         '- manifest.json        : Approval & draft status manifest for every exported deliverable',
         '- campaign-handbook.md : Complete strategy, checklist, and included deliverables',
         '- content/*.md         : Individual copy-ready deliverables',
+        emailPlainFiles.length > 0
+          ? '- emails/*.txt         : Ready-to-send SV & EN plain-text email files'
+          : '',
         unapprovedIncluded.length > 0
           ? '- UNAPPROVED.md        : List of draft / changes-requested deliverables requiring approval'
           : '',
@@ -453,6 +539,10 @@ export function buildCompletePackageZip(
       name: 'calendar.ics',
       content: calendarToICS(calItems, pkg.name),
     });
+  }
+
+  if (emailPlainFiles.length > 0) {
+    files.push(...emailPlainFiles);
   }
 
   if (videoPromptPack) {

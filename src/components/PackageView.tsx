@@ -29,8 +29,12 @@ import {
   extractCalendarItems,
 } from '../campaign/exportPackage';
 import { DEFAULT_AD_FORMATS } from '../campaign/plan';
+import {
+  getUnconfirmedOutreachEmails,
+  requiresOutreachConsentConfirmation,
+} from '../campaign/renderEmail';
 import { computeReviewCounts } from '../campaign/review';
-import type { AdVariantItem } from '../campaign/schemas';
+import type { AdVariantItem, EmailDeliverableData } from '../campaign/schemas';
 import type {
   AdFormatId,
   BusinessProfile,
@@ -53,6 +57,7 @@ import { AssetLibrary } from './AssetLibrary';
 import { ConfirmModal } from './ConfirmModal';
 import { CreativeEditor } from './CreativeEditor';
 import { DeliverableComments } from './DeliverableComments';
+import { EmailExportPanel } from './EmailExportPanel';
 
 interface PackageViewProps {
   packages: CampaignPackage[];
@@ -75,6 +80,11 @@ interface PackageViewProps {
     pkgId: string,
     deliverableId: string,
     overrideReason?: string
+  ) => Promise<void>;
+  onToggleOutreachConfirmed: (
+    pkgId: string,
+    deliverableId: string,
+    confirmed: boolean
   ) => Promise<void>;
   onRegenerateDeliverable: (
     pkg: CampaignPackage,
@@ -173,6 +183,7 @@ export function PackageView({
   onRetryFailed,
   onToggleChecklistTask,
   onToggleDeliverableApprove,
+  onToggleOutreachConfirmed,
   onRegenerateDeliverable,
   onAddDeliverableComment,
   onToggleCommentResolved,
@@ -320,6 +331,11 @@ export function PackageView({
   const progressPct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
 
   const reviewCounts = computeReviewCounts(activePkg.deliverables);
+
+  const unconfirmedOutreachAll = getUnconfirmedOutreachEmails(activePkg.deliverables);
+  const unconfirmedOutreachApproved = getUnconfirmedOutreachEmails(
+    activePkg.deliverables.filter((d) => d.status === 'approved')
+  );
 
   const failedOrPendingCount = activePkg.deliverables.filter(
     (d) => d.step === 'failed' || d.step === 'pending'
@@ -488,15 +504,18 @@ export function PackageView({
 
               <button
                 type="button"
-                disabled={reviewCounts.approved === 0}
+                disabled={reviewCounts.approved === 0 || unconfirmedOutreachApproved.length > 0}
                 title={
                   reviewCounts.approved === 0
                     ? STRINGS.review.exportApprovedHint
-                    : undefined
+                    : unconfirmedOutreachApproved.length > 0
+                      ? STRINGS.email.outreachManifestBlockedHint
+                      : undefined
                 }
                 onClick={() => {
                   const zip = buildCompletePackageZip(activePkg, businessProfile, {
                     scope: 'approved',
+                    enforceOutreachConsent: true,
                   });
                   triggerBlobDownload(zip.filename, new Uint8Array(zip.bytes), 'application/zip');
                   onNotify(`Downloaded ${zip.filename}.`, 'success');
@@ -509,17 +528,24 @@ export function PackageView({
 
               <button
                 type="button"
-                disabled={hasUnresolvedErrors || activePkg.deliverables.length === 0}
+                disabled={
+                  hasUnresolvedErrors ||
+                  activePkg.deliverables.length === 0 ||
+                  unconfirmedOutreachAll.length > 0
+                }
                 title={
                   activePkg.deliverables.length === 0
                     ? 'Generate the campaign package before downloading the ZIP'
                     : hasUnresolvedErrors
                       ? 'Resolve or override error-level honesty checks before downloading the full ZIP'
-                      : STRINGS.review.exportAllDraftNote
+                      : unconfirmedOutreachAll.length > 0
+                        ? STRINGS.email.outreachManifestBlockedHint
+                        : STRINGS.review.exportAllDraftNote
                 }
                 onClick={() => {
                   const zip = buildCompletePackageZip(activePkg, businessProfile, {
                     scope: 'all',
+                    enforceOutreachConsent: true,
                   });
                   triggerBlobDownload(zip.filename, new Uint8Array(zip.bytes), 'application/zip');
                   onNotify(`Downloaded ${zip.filename}.`, 'success');
@@ -660,52 +686,16 @@ export function PackageView({
               </div>
             )}
 
-            {activePkg.deliverables.length > 0 && (
-              <div
-                aria-label={STRINGS.review.barLabel}
-                className="p-3.5 rounded-[18px] bg-[var(--surface-muted)] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                    <span className="font-semibold text-[var(--text)]">
-                      {STRINGS.review.approvedOfTotal(
-                        reviewCounts.approved,
-                        reviewCounts.total
-                      )}
-                    </span>
-                    {reviewCounts.changesRequested > 0 && (
-                      <span className="font-mono-tabular text-[var(--tangerine)]">
-                        {STRINGS.review.changesRequestedCount(
-                          reviewCounts.changesRequested
-                        )}
-                      </span>
-                    )}
-                    {reviewCounts.draft > 0 && (
-                      <span className="font-mono-tabular text-[var(--text-muted)]">
-                        {STRINGS.review.draftCount(reviewCounts.draft)}
-                      </span>
-                    )}
-                  </div>
-                  {reviewCounts.approved < reviewCounts.total && (
-                    <p className="text-[11px] text-[var(--text-faint)]">
-                      {STRINGS.review.exportAllDraftNote}
-                    </p>
-                  )}
-                </div>
-
-                <div className="w-full sm:w-44 h-2 rounded-full bg-[var(--bg)] border border-[var(--border)] overflow-hidden shrink-0">
-                  <div
-                    className="h-full bg-[var(--lime)] transition-all"
-                    style={{ width: `${reviewCounts.approvalPct}%` }}
-                  />
-                </div>
-              </div>
-            )}
-
             {hasUnresolvedErrors && (
               <p className="text-xs text-[var(--danger)]">
                 Complete ZIP export is paused until error-level honesty items below are fixed,
                 regenerated, or explicitly approved with an override reason.
+              </p>
+            )}
+
+            {unconfirmedOutreachAll.length > 0 && (
+              <p className="text-xs text-[var(--tangerine)]">
+                {STRINGS.email.outreachManifestBlockedHint}
               </p>
             )}
 
@@ -1029,8 +1019,16 @@ export function PackageView({
                         <>
                           <button
                             type="button"
+                            disabled={
+                              requiresOutreachConsentConfirmation(d) && !Boolean(d.outreachConfirmed)
+                            }
+                            title={
+                              requiresOutreachConsentConfirmation(d) && !Boolean(d.outreachConfirmed)
+                                ? STRINGS.email.outreachBlockedHint
+                                : undefined
+                            }
                             onClick={() => handleCopy(d.id, d.markdown)}
-                            className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-full border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                            className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-full border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             {copiedId === d.id ? (
                               <>
@@ -1175,7 +1173,27 @@ export function PackageView({
                     </div>
                   )}
 
-                  {calRows ? (
+                  {d.kind === 'email' &&
+                  d.structured &&
+                  typeof d.structured === 'object' ? (
+                    <EmailExportPanel
+                      pkgId={activePkg.id}
+                      deliverable={d}
+                      data={d.structured as Partial<EmailDeliverableData>}
+                      businessProfile={businessProfile}
+                      defaultLanguage={defaultLanguage}
+                      onToggleOutreachConfirmed={onToggleOutreachConfirmed}
+                      onCopy={onCopy}
+                      onDownloadTxt={(filename, content) => {
+                        triggerBlobDownload(
+                          filename,
+                          content,
+                          'text/plain;charset=utf-8'
+                        );
+                        onNotify(`Downloaded ${filename}.`, 'success');
+                      }}
+                    />
+                  ) : calRows ? (
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>

@@ -229,6 +229,7 @@ export default function App() {
     toggleCommentResolved,
     toggleChecklistTask,
     toggleDeliverableApprove,
+    toggleOutreachConfirmed,
     removePackageById,
     uploadAssets,
     updateAsset,
@@ -756,6 +757,7 @@ export default function App() {
                 onRetryFailed={retryFailed}
                 onToggleChecklistTask={toggleChecklistTask}
                 onToggleDeliverableApprove={toggleDeliverableApprove}
+                onToggleOutreachConfirmed={toggleOutreachConfirmed}
                 onRegenerateDeliverable={(pkg, d, instruction, resolvedCommentId) =>
                   regenerateDeliverable(pkg, d, instruction, resolvedCommentId)
                 }

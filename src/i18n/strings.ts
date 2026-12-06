@@ -138,4 +138,48 @@ export const STRINGS = {
     generating: 'Generating image prompts…',
     externalNotice: 'Copy into an external image tool — nothing is sent automatically.',
   },
+  email: {
+    languageToggle: 'Email language',
+    svLabel: 'Swedish (SV)',
+    enLabel: 'English (EN)',
+    viewModeLabel: 'Email format',
+    copyBlockTab: 'Copy block',
+    plainTextTab: 'Plain text (.txt)',
+    markdownTab: 'Full draft',
+    subjectLabel: 'Subject',
+    previewLabel: 'Preview text',
+    bodyLabel: 'Message body',
+    ctaLabel: 'Call to action',
+    bookingLinkLabel: 'Booking link',
+    sendNotesLabel: 'Send notes',
+    copySubject: 'Copy subject',
+    copyPreview: 'Copy preview',
+    copyBody: 'Copy body',
+    copyAll: 'Copy full email',
+    downloadTxt: 'Download .txt',
+    copied: 'Copied',
+    subjectLimitOk: (len: number, max: number) => `Subject: ${len}/${max} chars`,
+    subjectOverLimit: (len: number, max: number) => `Subject too long (${len}/${max} chars)`,
+    previewLimitOk: (len: number, max: number) => `Preview: ${len}/${max} chars`,
+    previewOverLimit: (len: number, max: number) =>
+      `Preview may truncate in inboxes (${len}/${max} chars)`,
+    plainEmailNote:
+      'Plain-email format: paste directly into Apple Mail, Gmail, or Outlook. Attach a photo from your Photo Library if desired — no HTML layout or remote tracking.',
+    audienceNotes: {
+      past_guests: 'Warm list: send only to past guests who stayed with you.',
+      warm_inquiries: 'Warm list: send only to recent inquiries who asked about dates.',
+      b2b_partners:
+        'Outreach list: send only to business/partner contacts or recipients who explicitly agreed to hear from you.',
+      opted_in_list:
+        'Opted-in list: send only to subscribers who opted in, and keep the reply/opt-out line intact.',
+    },
+    outreachLegalWarning:
+      'Sending marketing email to private individuals without their prior consent is generally not allowed in Sweden and the EU. Use this only for businesses, partners, or people who agreed to hear from you. Please confirm the rules with a qualified adviser. This is not legal advice.',
+    outreachConfirmCheckbox:
+      'I will only send this to businesses or people who agreed to receive it',
+    outreachBlockedHint:
+      'Tick the confirmation above before copying ready-to-send copy or exporting this outreach email.',
+    outreachManifestBlockedHint:
+      'Confirm outreach consent on B2B/outreach email(s) below before exporting ZIP.',
+  },
 } as const;
