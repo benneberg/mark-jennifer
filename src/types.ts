@@ -218,7 +218,8 @@ export type CampaignDeliverableKind =
   | 'calendar'
   | 'video'
   | 'landing'
-  | 'research';
+  | 'research'
+  | 'image_prompts';
 
 export type StepStatus = 'pending' | 'running' | 'ready' | 'failed';
 export type PackageStatus =
@@ -262,7 +263,7 @@ export type EmailAudience =
 
 export interface DeliverableSpec {
   id: string;
-  kind: CampaignDeliverableKind | 'image_prompts';
+  kind: CampaignDeliverableKind;
   enabled: boolean;
   count?: number;
   audience?: EmailAudience;
@@ -397,6 +398,73 @@ export interface CampaignRunStepLog {
   error?: string;
 }
 
+export type ImageAssetSource = 'owner_photo' | 'logo' | 'ai_generated' | 'stock';
+
+export interface ImageAsset {
+  id: string;
+  packageId?: string;
+  name: string;
+  source: ImageAssetSource;
+  mime: 'image/jpeg' | 'image/png';
+  width: number;
+  height: number;
+  blob: Blob;
+  altText?: string;
+  createdAt: string;
+}
+
+export interface TextLayer {
+  id: string;
+  text: string;
+  lang: 'sv' | 'en';
+  source?: { variantIndex: number; field: 'headline' | 'cta' | 'primary' | 'custom' };
+  fontFamily: 'sans' | 'serif' | 'display';
+  fontSize: number;
+  fontWeight: 400 | 600 | 700;
+  color: string;
+  align: 'left' | 'center' | 'right';
+  x: number;
+  y: number;
+  maxWidth: number;
+  shadow?: boolean;
+  backgroundScrim?: { color: string; opacity: number };
+}
+
+export interface LogoOverlay {
+  assetId: string;
+  x: number;
+  y: number;
+  widthPct: number;
+  opacity: number;
+}
+
+export interface CreativeSpec {
+  id: string;
+  packageId: string;
+  adDeliverableId: string;
+  variantIndex: number;
+  format: AdFormatId;
+  assetId?: string;
+  crop: { x: number; y: number; w: number; h: number };
+  fitMode?: 'fill' | 'fit';
+  logoOverlay?: LogoOverlay;
+  textLayers: TextLayer[];
+  overlayScrimOpacity?: number;
+  lintIssues: HonestyLintIssue[];
+  updatedAt: string;
+}
+
+export interface ImagePromptItem {
+  purpose: 'ad' | 'email_header' | 'landing_hero' | 'other';
+  forVariantIndex?: number;
+  aspect: AdFormatId | '16:9' | '1:1';
+  promptEn: string;
+  promptSv?: string;
+  negativePromptEn?: string;
+  referenceRequired: boolean;
+  honestyNote: string;
+}
+
 export interface CampaignPackage {
   id: string;
   name: string;
@@ -406,6 +474,7 @@ export interface CampaignPackage {
   strategy: CampaignStrategy;
   checklist: CampaignChecklistTask[];
   deliverables: CampaignDeliverable[];
+  creatives?: CreativeSpec[];
   lintSummary: {
     passed: boolean;
     errorCount: number;

@@ -7,6 +7,7 @@ export type StoreName =
   | 'messages'
   | 'library'
   | 'packages'
+  | 'assets'
   | 'settings'
   | 'keys'
   | 'crypto'
@@ -57,6 +58,13 @@ function runMigrations(db: IDBDatabase, oldVersion: number): void {
     if (!db.objectStoreNames.contains('packages')) {
       const packages = db.createObjectStore('packages', { keyPath: 'id' });
       packages.createIndex('updatedAt', 'updatedAt', { unique: false });
+    }
+  }
+  if (oldVersion < 3) {
+    if (!db.objectStoreNames.contains('assets')) {
+      const assets = db.createObjectStore('assets', { keyPath: 'id' });
+      assets.createIndex('packageId', 'packageId', { unique: false });
+      assets.createIndex('createdAt', 'createdAt', { unique: false });
     }
   }
 }
@@ -198,6 +206,7 @@ export async function idbClearAllStores(): Promise<void> {
     'messages',
     'library',
     'packages',
+    'assets',
     'settings',
     'keys',
     'crypto',

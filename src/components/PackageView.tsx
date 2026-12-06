@@ -321,8 +321,6 @@ export function PackageView({
 
   const reviewCounts = computeReviewCounts(activePkg.deliverables);
 
-  const reviewCounts = computeReviewCounts(activePkg.deliverables);
-
   const failedOrPendingCount = activePkg.deliverables.filter(
     (d) => d.step === 'failed' || d.step === 'pending'
   ).length;

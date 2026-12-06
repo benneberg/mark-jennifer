@@ -4,7 +4,7 @@ export const SCHEMA_VERSION = 1;
 
 // Keep existing IndexedDB database name so owner data from earlier versions is preserved non-destructively.
 export const DB_NAME = 'hedetangen-studio';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 
 export const DEMO_MODEL_ID = 'studio-demo-v1';
 

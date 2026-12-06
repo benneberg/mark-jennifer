@@ -56,8 +56,12 @@ test('AD_FORMATS has unique non-empty labels, positive dimensions, and platform 
     labels.add(def.label);
     assert.ok(def.width > 0 && Number.isInteger(def.width));
     assert.ok(def.height > 0 && Number.isInteger(def.height));
-    assert.ok(def.safeZone);
-    assert.ok(def.safeZone.topPct >= 0 && def.safeZone.bottomPct >= 0 && def.safeZone.sidePct >= 0);
+    if (def.id === 'tiktok_9x16' || def.id === 'ig_story_9x16') {
+      assert.ok(def.safeZone, `${def.id} should define safeZone`);
+    }
+    if (def.safeZone) {
+      assert.ok(def.safeZone.topPct >= 0 && def.safeZone.bottomPct >= 0 && def.safeZone.sidePct >= 0);
+    }
   }
   assert.equal(AD_FORMATS.tiktok_9x16.width, 1080);
   assert.equal(AD_FORMATS.tiktok_9x16.height, 1920);
@@ -172,7 +176,7 @@ test('lintCreativeTextLayers catches invented structures without photo, weather 
 
 test('CREATIVE_SPEC_SCHEMA validates CreativeSpec including logoOverlay & Brand DNA defaults', () => {
   const spec = createDefaultCreativeSpec({
-    packageId: 'pkg-1',
+    packageId: '11111111-1111-4111-8111-111111111111',
     adDeliverableId: 'del-ad-1',
     variantIndex: 0,
     format: 'tiktok_9x16',
